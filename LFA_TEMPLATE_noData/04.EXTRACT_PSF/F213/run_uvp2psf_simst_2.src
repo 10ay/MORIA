@@ -1,0 +1,43 @@
+# EXTRACT_PSF pass 2: build the PSF from the stars marked 1 in
+# IN.good_psf_list.2 (star 1 = the target is never used)
+#   pass 1: all of the PSF stars (IN.good_psf_list.1 is made for you)
+#   pass 2: only the stars you judged good from show_str_simst1.fits
+#           (make IN.good_psf_list.2 yourself: copy IN.good_psf_list.1
+#           and put 0 next to the stars to drop)
+# writes psfout_simst2.fits (the PSF), show_psf_simst2.fits (the 6
+# iterations) and show_str_simst2.fits (bottom row: each star minus the PSF)
+# usage: source run_uvp2psf_simst_2.src
+if [ ! -f IN.good_psf_list.2 ]; then
+  echo "run_uvp2psf_simst_2.src: IN.good_psf_list.2 is not here"
+  return 1
+fi
+if [ ! -x uvp2psf_roman ] || [ uvp2psf_roman.F -nt uvp2psf_roman ]; then
+  gfortran -O2 uvp2psf_roman.F -o uvp2psf_roman || return 1
+fi
+cp -p IN.good_psf_list.2 IN.good_psf_list
+rm -f psfout_simst.fits show_psf_simst.fits show_str_simst.fits
+# the pixels: the neighbor-subtracted ones (subtract_neighbors.py) if
+# they are there and newer than the extracted ones
+UVP=img2extract_roman_psflist_simst.uvp.gz
+NBSUB=img2extract_roman_psflist_simst_nbsub.uvp.gz
+if [ -f $NBSUB ]; then
+  if [ $NBSUB -nt $UVP ]; then
+    UVP=$NBSUB
+  else
+    echo "run_uvp2psf_simst_2.src: $NBSUB is older than the extracted pixels; rerun python subtract_neighbors.py (or delete it)"
+    return 1
+  fi
+fi
+echo "run_uvp2psf_simst_2.src: pixels from $UVP"
+gunzip -c $UVP | ./uvp2psf_roman > run_uvp2psf_simst_2.log 2>&1
+if [ ! -f show_str_simst.fits ]; then
+  echo "run_uvp2psf_simst_2.src: uvp2psf_roman failed, see run_uvp2psf_simst_2.log:"
+  tail -5 run_uvp2psf_simst_2.log
+  return 1
+fi
+cp -p show_psf_simst.fits show_psf_simst2.fits
+cp -p psfout_simst.fits psfout_simst2.fits
+cp -p show_str_simst.fits show_str_simst2.fits
+echo "run_uvp2psf_simst_2.src: wrote psfout_simst2.fits show_psf_simst2.fits show_str_simst2.fits"
+echo "  per star: NST  dx  dy  fit-error  Npix  used-for-PSF"
+grep 'SHOW_STR:' run_uvp2psf_simst_2.log

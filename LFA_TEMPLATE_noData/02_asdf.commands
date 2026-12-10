@@ -1,0 +1,80 @@
+02.CMD -- color-magnitude diagram and the star lists
+=====================================================
+Picks the PSF stars, reference stars and calibration stars around the
+target from the MATCHUP files of 01.XYM.  Needs the master filter (F146)
+and at least one more; with F213 and F087 both here, one sets the color
+of the selection (--color-filter) and the other is only plotted (the
+upper-right CMD panel).
+
+Lines starting with $ are commands; [ ] are things to check.
+
+cd 02.CMD
+
+0. Copy in the MATCHUP files
+   $ cp ../01.XYM/F146/MATCHUP.F146.XYM.02 ../01.XYM/F213/MATCHUP.F213.XYM.02 \
+        ../01.XYM/F087/MATCHUP.F087.XYM.02 .
+   (04.EXTRACT_PSF/<F>/subtract_neighbors.py also reads the MATCHUP file of
+    its filter from here, so all three are needed)
+
+1. Put the target on the first star line of EVERY MATCHUP file (by hand)
+   - find the target's line in MATCHUP.F146.XYM.02 (its N-ID, column 12).
+     Expected position (master frame = the GDC-corrected frame of the
+     first F146 exposure): the "expected master-frame position x .., y .."
+     of target_info.py (00.commands step 3).  The master frame is that
+     exposure's GDC frame to ~0.02 pix (MB19008), so the error is the
+     WCS's.  Stars within 5 pix of it (put the position in X and Y):
+     $ awk -v X=<x> -v Y=<y> '!/^#/ && NF {d = sqrt(($1-X)^2 + ($2-Y)^2);
+            if (d < 5) printf "%6.2f  %s\n", d, $0}' MATCHUP.F146.XYM.02 | sort -g
+     or look in DS9 at ../01.XYM/F146/outputq.fits (physical coordinates
+     = MATCHUP x,y; RA <RA> Dec <DEC>)
+     Check that the star at the event coordinates is the one you mean
+     (MB19008: the catalog RA/Dec fell on a bright saturated star ~30 pix
+     from the chosen target).
+   - cut that line and paste it as the first non-# line; add "  #target"
+     at the end of the F146 line
+   - do the same for the line with the SAME N-ID in MATCHUP.F213.XYM.02
+     AND in MATCHUP.F087.XYM.02, so the rows still line up in all three
+     (cmd_diagram.py stops if they do not)
+
+2. Make the CMD and the lists
+   $ python cmd_diagram.py --color-filter F213 --dcol 0.1 --radius 200 --cal-dcol 0.3
+   [ ] "filters: F146 (master), F213 (color), F087 (only plotted)"
+   (--color-filter F213 keeps the F146 - F213 selection that --dcol 0.1
+    was tuned for.  Without it, cmd_diagram.py takes F087 as soon as
+    MATCHUP.F087.XYM.02 is here: the color becomes F087 - F146, which
+    spreads much more (F087 is far bluer), so --dcol 0.1 would mean a
+    much tighter selection; widen --dcol if you choose F087.  The color
+    filter's mag also goes in the "V" column of the .XYIVB_targ lists.)
+   [ ] the target line shows YOUR target (not N000001)
+   [ ] PSF stars between 20 and 40 (MORIA's range): if not, change
+       --dmag / --dcol / --radius and rerun.  The master list covers the
+       whole chip, so --radius (and --cal-radius, default 300) really limit
+       the lists.  --radius 200 (not OB130341's 100) because of the 10-pix
+       isolation cut below.
+   [ ] "N rejected for a neighbor": PSF candidates with another measured
+       star within --isolation pix (default 10) are dropped; each one is
+       printed above that line and drawn in crimson in show_cmd_targ.pdf.
+       (rst1pass HMIN=5 keeps no two stars closer than ~5 pix, so the cut
+       only means something above 5 pix.)  MB19008, --dcol 0.1, 10 pix:
+       --radius 100 -> 7 PSF stars, 200 -> 35, 300 -> 90.
+   [ ] look at show_cmd_targ.pdf and show_cmd_Cal.pdf (the CMDs have every
+       star of the chip; the position panels show only the region around
+       the target)
+   PSF stars closer to the target's brightness (or brighter): an uneven
+   window, e.g. 2.5 mag brighter to 0.5 mag fainter than the target
+   $ python cmd_diagram.py --color-filter F213 --dmag-bright 0.5 --dmag-faint 0.5 --dcol 0.1 --radius 300 --cal-dcol 0.3
+   (MB19008: 33 PSF stars, 15 brighter than the target.  The window stops at
+    --mag-limit, default the brightest measured F146 star + 0.3, so that
+    no saturated star gets in.  --radius up to ~330 is covered by BOX=350
+    in 03.LOC_TRANS/make_IN_files.src.)
+   $ python cmd_diagram.py -h        # all of the options
+
+   Outputs: NEARBY_SIM_STARS.XYIVB_targ   (PSF stars, target first)
+            NEARBY_REF_STARS.XYIVB_targ   (reference stars)
+            NOTFAR_CAL_STARS.XYIVB_targ   (calibration stars)
+            NEARBY_SIM_STARS.reg          (DS9, on ../01.XYM/F146/outputq.fits)
+
+
+NEXT: 03.LOC_TRANS, for every filter <F> (F146, F213, F087): the same
+star lists go to all three
+   $ cp 02.CMD/*.XYIVB_targ 03.LOC_TRANS/<F>/

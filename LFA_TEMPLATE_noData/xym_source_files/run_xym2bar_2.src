@@ -1,0 +1,18 @@
+cp -p IN.xym2bar.2 IN.xym2bar
+# NIMMIN: keep the stars found in at least NFRAC% of the catalogs (rounded
+# up; NFRAC is set in run_all.src, 80 if this is run by itself).
+# A line 000 is the master list of another filter (see run_all.src): it is
+# not a catalog, and xym2bar then runs with "I" (one output line per master
+# star, in the same order)
+nimg=$(grep -c '^[0-9]' IN.xym2bar)
+INPLIST=''
+if grep -q '^000 ' IN.xym2bar; then
+  nimg=$((nimg-1))
+  INPLIST='I'
+fi
+./xym2bar $(( (${NFRAC:-80}*nimg+99)/100 )) L $INPLIST
+cp -p MATCHUP.XYMEEE MATCHUP.XYM.02
+FILT=$(basename "$PWD")
+[ "$FILT" = XYM ] && FILT=$(basename "$(dirname "$PWD")")
+cp -p MATCHUP.XYMEEE "MATCHUP.$FILT.XYM.02"
+cp -p TRANS.xym2bar TRANS.xym2bar.2

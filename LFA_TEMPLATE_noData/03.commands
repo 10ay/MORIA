@@ -1,0 +1,54 @@
+03.LOC_TRANS -- local transformations and pixel extraction
+==========================================================
+One directory per filter: 03.LOC_TRANS/<F>.  Same steps for every filter;
+replace <F> with F146, F213, F087.
+
+Lines starting with $ are commands; [ ] are things to check.
+
+cd 03.LOC_TRANS/<F>
+
+0. Copy in the files
+   $ cp ../../02.CMD/*.XYIVB_targ .
+   $ cp ../../01.XYM/<F>/*.xympqrds .
+   (make_IN_files.src, img2extract_roman_psflist.F, run_xym2mat.src,
+    run_img2extract_roman_psflist_{simst,Cal}.src and xym2mat are already
+    in each filter directory)
+   [ ] ls *.xympqrds | wc -l   = the number of exposures of <F> (00.commands step 3)
+
+1. Build IN.xym2mat and IN.img2sam_roman
+   $ source make_IN_files.src
+   [ ] "<F>, N catalogs; xym2mat window m-13.5,<faint> (the NNN brightest ...)"
+   [ ] "and x ..., y ... (+-350 pix around the target, raw catalog positions)"
+       (full chips: xym2mat only uses the catalog stars in that box, so
+        that the ~reference stars near the target are matched to the stars
+        near the target, not to the whole chip.  BOX at the top of
+        make_IN_files.src; BOX=0 turns it off.)
+   [ ] IN.xym2mat: line 000 = NEARBY_REF_STARS.XYIVB_targ, then one line
+       per catalog, each with the "s...<DET>.fits" GDC token and the
+       "x..." "y..." box
+   [ ] IN.img2sam_roman: one line per catalog, ../../00.DATA/<F>/..._cal.fits
+
+2. Match every exposure to the reference stars
+   $ source run_xym2mat.src
+   [ ] "OK, all N exposures matched"
+   [ ] each MAT.nnn has about as many stars as NEARBY_REF_STARS.XYIVB_targ
+   (PROBLEM -> see the end of run_xym2mat.log; xym2mat stops at the first
+    exposure it cannot match)
+
+3a. Cut out the pixels around the PSF stars
+   $ source run_img2extract_roman_psflist_simst.src
+   [ ] img2extract_roman_psflist_simst.uvp.gz exists
+   [ ] zcat img2extract_roman_psflist_simst.uvp.gz | head   -> 14 columns
+       (column 14 = pixel error, needed by 06.FIT)
+
+3b. Cut out the pixels around the calibration stars
+   $ source run_img2extract_roman_psflist_Cal.src
+   [ ] img2extract_roman_psflist_Cal.uvp.gz exists
+
+Limits of img2extract_roman_psflist.F: 99 exposures, 999 stars per list.
+It reads every full-chip SCI+ERR image into memory at once (F146: about
+4.7 GB), which is fine on this machine.
+
+
+NEXT: 04.EXTRACT_PSF/<F>
+   $ cp 03.LOC_TRANS/<F>/*.uvp.gz 03.LOC_TRANS/<F>/*.XYIVB_targ 04.EXTRACT_PSF/<F>/

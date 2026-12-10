@@ -18,6 +18,9 @@ dependencies = [
   "astropy",
   "pandas",
   "matplotlib",
+  "asdf",
+  "gwcs",
+  "roman_datamodels",
 ]
 
 [project.urls]

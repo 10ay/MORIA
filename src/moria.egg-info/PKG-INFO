@@ -11,6 +11,9 @@ Requires-Dist: numpy
 Requires-Dist: astropy
 Requires-Dist: pandas
 Requires-Dist: matplotlib
+Requires-Dist: asdf
+Requires-Dist: gwcs
+Requires-Dist: roman_datamodels
 
 # MORIA: Microlensing Object high-Resolution Imaging Analysis (MORIA)
 

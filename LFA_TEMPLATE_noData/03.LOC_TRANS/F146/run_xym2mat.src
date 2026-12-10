@@ -1,0 +1,21 @@
+# LOC_TRANS step 2: local transformations.  xym2mat matches each catalog of
+# IN.xym2mat to the reference stars near the target (line 000,
+# NEARBY_REF_STARS.XYIVB_targ) and writes MAT.nnn (one line per matched star)
+# usage: source run_xym2mat.src
+find . -maxdepth 1 -name "MAT.[0-9][0-9][0-9]" -delete
+rm -f TRANS.xym2mat
+./xym2mat 20 > run_xym2mat.log 2>&1
+echo "run_xym2mat.src: stars matched to NEARBY_REF_STARS.XYIVB_targ in each MAT file:"
+for m in MAT.[0-9][0-9][0-9](N); do
+  printf '  %s %4d\n' $m $(grep -c . $m)
+done
+# xym2mat stops at the first exposure it cannot match, so check that every
+# catalog of IN.xym2mat has a MAT file with enough stars in it
+nexp=$(grep -c '^[0-9]' IN.xym2mat); nexp=$((nexp-1))
+nmat=$(find . -maxdepth 1 -name "MAT.[0-9][0-9][0-9]" | wc -l | tr -d ' ')
+nlow=$(for m in MAT.[0-9][0-9][0-9](N); do [ $(grep -c . $m) -lt 10 ] && echo $m; done | wc -l | tr -d ' ')
+if [ "$nmat" -ne "$nexp" ] || [ "$nlow" -gt 0 ]; then
+  echo "run_xym2mat.src: PROBLEM: $nmat MAT files for $nexp catalogs, $nlow with fewer than 10 stars; see run_xym2mat.log"
+else
+  echo "run_xym2mat.src: OK, all $nexp exposures matched"
+fi

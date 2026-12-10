@@ -1,0 +1,11 @@
+# LOC_TRANS step 3: extract the pixels within 15 pix of the PSF stars
+# (NEARBY_SIM_STARS.XYIVB_targ) from every exposure, with their positions in the reference frame
+# (MAT.nnn from step 2) -> img2extract_roman_psflist_simst.uvp.gz
+# usage: source run_img2extract_roman_psflist_simst.src
+if [ ! -x img2extract_roman_psflist ] || [ img2extract_roman_psflist.F -nt img2extract_roman_psflist ]; then
+  gfortran -O2 img2extract_roman_psflist.F -o img2extract_roman_psflist || return 1
+fi
+rm -f img2extract_roman_psflist_simst.uvp img2extract_roman_psflist_simst.uvp.gz
+./img2extract_roman_psflist NEARBY_SIM_STARS.XYIVB_targ simst > run_img2extract_roman_psflist_simst.log 2>&1
+tail -1 run_img2extract_roman_psflist_simst.log
+gzip img2extract_roman_psflist_simst.uvp

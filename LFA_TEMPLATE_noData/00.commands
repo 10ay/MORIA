@@ -1,0 +1,57 @@
+00.DATA -- the images: download, convert, SCI = data + dumo, find the target
+==========================================================================
+Start a new target from the template (once):
+   $ cd /Users/skterry/Desktop/quick_com_analysis
+   $ cp -R LFA_TEMPLATE <TARGET>_LFA
+   $ cd <TARGET>_LFA
+Every script is already in its module directory; nothing else to copy.
+
+Lines starting with $ are commands; [ ] are things to check.
+
+Target: <TARGET NAME>, RA <RA> Dec <DEC>       (fill in)
+
+
+1. Download, per filter <F> (F146, F213, F087), the L2 *_cal.asdf AND the
+   matching *_wcs.asdf files of the detector with the target into
+   00.DATA/<F>/ASDFs/
+   (No data in one filter: leave its directories empty and skip it in
+    every step.)
+
+2. Convert to FITS with the WCS (data-only SCI), per filter
+   $ cd 00.DATA/<F>/ASDFs
+   $ roman2fits
+   $ mv *_cal.fits ..
+   $ cd ../..                                     (back in 00.DATA/)
+   [ ] ls <F>/*_cal.fits | wc -l   = the number of *_cal.asdf files
+
+3. Where is the target?  (only reads the WCS; any time after step 2)
+   $ python target_info.py <RA> <DEC>              (degrees or hh:mm:ss dd:mm:ss)
+   [ ] "target on N of N images" in every filter.  Move every image it
+       lists under MOVE out of 00.DATA/<F>/ (e.g. to 00.DATA/<F>/unused/):
+       the target is not on it, or it is on another detector.  Then run
+       target_info.py again.
+   [ ] note for 01.commands:  DET=WFI..   (the detector of the target)
+       and that the library PSF and GDC files are "ok" (not MISSING)
+   [ ] note for 02.commands:  the expected master-frame position
+       "x ..., y ..." (the target in MATCHUP.F146.XYM.02)
+   [ ] note the number of images per filter (01 and 03.commands)
+   [ ] "within 350 pix of the chip edge": fewer stars on one side of the
+       target; 02.CMD may need a larger --radius for 20-40 PSF stars
+
+4. SCI = data + dumo, all filters at once
+   $ python make_dumo_fits.py                     (or: python make_dumo_fits.py F146 F213 F087)
+   moves the data-only _cal.fits to 00.DATA/<F>/data_only/ and writes
+   new ones with SCI = data + dumo, but SCI = data where the DQ has
+   SATURATED or JUMP_DET (or dumo is NaN/inf); same headers, WCS, DQ, ERR.
+   [ ] per image "SCI = data in N pixels (2-8%)", SCI - data 1-99%
+       within about +-0.7 DN/s (MB19008)
+   [ ] SCI header: SCIARRAY = 'data+dumo', NDUMOFIX = pixels kept as data
+       (python target_info.py ... also prints data / data+dumo per image)
+   (It always starts from the data-only copy in data_only/, so running it
+    again just writes the same files again.  Pure data + dumo, without the
+    SAT/JUMP fallback, flattens every star brighter than ~ -10 and breaks
+    xym2mat in 01.XYM.)
+   (To stay on the data-only SCI instead: skip this step.)
+
+
+NEXT: 01.XYM (01.commands)

@@ -1,0 +1,74 @@
+# stack the exposures into outputq.fits (run after run_all.src)
+#   uses the MAT.nnn files of the last xym2mat pass and the image that
+#   goes with each *.xympqrds catalog: the _cal.fits in ../DATA (or
+#   ../../00.DATA/<filter>/ when this is 01.XYM/<filter> next to
+#   00.DATA/<filter>, or ../../DATA/<filter>/ in the older XYM/DATA
+#   layout), else the _cal.asdf in ASDFs/ under that directory.
+#   img2sam_roman reads the .asdf directly (no roman2fits needed); for
+#   the output WCS, asdf_wcs_hdr.py writes the TAN-SIP of exposure 001
+#   to <name>.wcshdr here.
+# usage: source run_img2sam.src
+DATADIR=../DATA
+for d in "../../00.DATA/${PWD##*/}" "../../DATA/${PWD##*/}"; do
+  if [ ! -d "$DATADIR" ] && [ -d "$d" ]; then
+    DATADIR="$d"
+  fi
+done
+# Jay's ASDF reader (from rst1pass); the C file must be compiled without
+# -O (it has its own memset, which -O2 turns into an endless recursion)
+ASDFTOOLS=${ASDFTOOLS:-/Users/skterry/code/fortran/rst/source/02.ASDF_TOOLS}
+if [ ! -x img2sam_roman ] || [ img2sam_roman.F -nt img2sam_roman ]; then
+  if [ ! -f "$ASDFTOOLS/readasdf_r4.f" ]; then
+    echo "run_img2sam.src: no readasdf_r4.f in $ASDFTOOLS"
+    echo "  (set ASDFTOOLS to the 02.ASDF_TOOLS directory of the rst1pass source)"
+    return 1
+  fi
+  BLD=$(mktemp -d)
+  gfortran -c -J "$BLD" -o "$BLD/lz4f.o" "$ASDFTOOLS/asdf_uncompress_lz4_f90.f90" &&
+  gfortran -c -o "$BLD/lz4c.o" "$ASDFTOOLS/asdf_uncompress_lz4_c.c" &&
+  gfortran -c -o "$BLD/rasdf.o" "$ASDFTOOLS/readasdf_r4.f" &&
+  gfortran -O2 -J "$BLD" img2sam_roman.F "$BLD/lz4f.o" "$BLD/lz4c.o" "$BLD/rasdf.o" \
+    -o img2sam_roman 2> "$BLD/build.log"
+  st=$?
+  if [ $st -ne 0 ]; then
+    grep -i error "$BLD/build.log"
+    rm -rf "$BLD"
+    return 1
+  fi
+  rm -rf "$BLD"
+fi
+# IN.img2sam_roman: image number (as in IN.xym2mat), image, sky correction,
+# and the GDC file that xym2mat was given with "s" (NONE if there was none);
+# the image is <name>.fits in DATADIR if it is there, else <name>.asdf in
+# DATADIR/ASDFs
+awk -v d="$DATADIR" '$1+0 > 0 { f=$2; gsub(/"/,"",f); sub(/\.xympqrds$/,"",f);
+                img = d "/" f ".fits";
+                if (system("test -f \"" img "\"") != 0) {
+                  a = d "/ASDFs/" f ".asdf";
+                  if (system("test -f \"" a "\"") == 0) img = a }
+                g="NONE";
+                for (k=3; k<=NF; k++) if ($k ~ /^"[sS]/) {
+                  g=$k; gsub(/"/,"",g); g=substr(g,2) }
+                print $1, img, 0, g }' IN.xym2mat.2 > IN.img2sam_roman
+nimg=0; nmiss=0; nasdf=0
+while read -r n img rest; do
+  nimg=$((nimg+1))
+  if [ ! -f "$img" ]; then
+    nmiss=$((nmiss+1)); echo "run_img2sam.src: no image $img"
+  fi
+  case "$img" in *.asdf) nasdf=$((nasdf+1)) ;; esac
+done < IN.img2sam_roman
+if [ $nmiss -gt 0 ]; then
+  echo "run_img2sam.src: $nmiss of $nimg images are neither <name>.fits in $DATADIR"
+  echo "  nor <name>.asdf in $DATADIR/ASDFs; no outputq.fits"
+  return 1
+fi
+echo "run_img2sam.src: $nimg images, $((nimg-nasdf)) _cal.fits and $nasdf _cal.asdf"
+# the output WCS comes from exposure 001; an .asdf needs its TAN-SIP cards
+find . -maxdepth 1 -name '*.wcshdr' -delete
+img1=$(awk 'NR==1 {print $2}' IN.img2sam_roman)
+case "$img1" in
+  *.asdf) python asdf_wcs_hdr.py "$img1" || echo "run_img2sam.src: no WCS file, outputq.fits will have no WCS" ;;
+esac
+./img2sam_roman > run_img2sam.log 2>&1
+tail -7 run_img2sam.log

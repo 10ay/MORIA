@@ -1,0 +1,112 @@
+# LOC_TRANS step 1 (MORIA data_prep_loc_trans): build IN.xym2mat and
+# IN.img2sam_roman from the *.xympqrds catalogs in this directory
+#   IN.xym2mat:  line 000 = NEARBY_REF_STARS.XYIVB_targ (the reference
+#                stars near the target from the CMD module), then one line
+#                per catalog (alphabetical order) with the GDC file it was
+#                made with ("s", as in the XYM module) and a magnitude
+#                window that keeps the NMATCH brightest stars of the first
+#                catalog, NMATCH = 1.2 x the number of master-list stars
+#                (../../02.CMD/MATCHUP.F146.XYM.02) from MBRIGHT down to the
+#                faintest reference star, so that the window takes in all
+#                of the reference stars (at least 100).  (Not a window
+#                around the target's MATCHUP mag: the F087/F213 MATCHUP
+#                mags were put on the F146 scale by the xym2bar
+#                zeropoints, ~2 mag off the raw catalogs.)
+#                Full-chip images: each catalog line also gets an x,y box
+#                of +-BOX pix around the target ("x..." "y...", applied by
+#                xym2mat to the raw catalog positions), and the stars
+#                counted for NMATCH are the ones in that box, so that
+#                xym2mat matches the reference stars to the stars near the
+#                target only.  The box is centered on the target's master-
+#                frame position (line 1 of NEARBY_SIM_STARS.XYIVB_targ);
+#                raw and master positions differ by the GDC (~10 pix here)
+#                and the dithers (a few pix), which BOX easily covers.
+#                BOX=0: no box (cutouts).
+#   IN.img2sam_roman: the image that goes with each catalog, from
+#                ../../00.DATA/<filter> (or ../../DATA/<filter>), with
+#                the same numbers
+# usage: source make_IN_files.src
+FILT=$(basename "$PWD")
+DATADIR=../../00.DATA/$FILT
+[ -d "$DATADIR" ] || DATADIR=../../DATA/$FILT
+MASTERLIST=../../02.CMD/MATCHUP.F146.XYM.02
+MBRIGHT=-13.5
+NMATCH=100
+BOX=350
+for f in NEARBY_REF_STARS.XYIVB_targ NEARBY_SIM_STARS.XYIVB_targ NOTFAR_CAL_STARS.XYIVB_targ; do
+  if [ ! -f "$f" ]; then
+    echo "make_IN_files.src: $f is not here (copy it from ../../02.CMD)"
+    return 1
+  fi
+done
+if [ -z "$(find . -maxdepth 1 -name '*.xympqrds' | head -1)" ]; then
+  echo "make_IN_files.src: no *.xympqrds catalogs in $PWD"
+  return 1
+fi
+if [ ! -d "$DATADIR" ]; then
+  echo "make_IN_files.src: no image directory $DATADIR"
+  return 1
+fi
+# the box around the target (the whole image if BOX=0)
+XLO=-99999; XHI=99999; YLO=-99999; YHI=99999
+XYPAR=''
+if [ "$BOX" -gt 0 ]; then
+  read xt yt <<< "$(awk '!/^#/ && NF {print $1, $2; exit}' NEARBY_SIM_STARS.XYIVB_targ)"
+  XLO=$(awk -v c=$xt -v b=$BOX 'BEGIN {printf "%d", c-b}')
+  XHI=$(awk -v c=$xt -v b=$BOX 'BEGIN {printf "%d", c+b}')
+  YLO=$(awk -v c=$yt -v b=$BOX 'BEGIN {printf "%d", c-b}')
+  YHI=$(awk -v c=$yt -v b=$BOX 'BEGIN {printf "%d", c+b}')
+  XYPAR=" \"x$XLO,$XHI\" \"y$YLO,$YHI\""
+fi
+inbox='$1 >= xlo && $1 <= xhi && $2 >= ylo && $2 <= yhi'
+# enough catalog stars to take in the faintest reference star (by rank in
+# the F146 master list, since the raw mag scales of the filters differ)
+if [ -f "$MASTERLIST" ]; then
+  mref=$(awk '!/^#/ && NF {print $3}' NEARBY_REF_STARS.XYIVB_targ | sort -g | tail -1)
+  nref=$(awk -v b=$MBRIGHT -v f=$mref -v xlo=$XLO -v xhi=$XHI -v ylo=$YLO -v yhi=$YHI \
+         "!/^#/ && NF && \$3 != 0 && \$3 >= b && \$3 <= f && $inbox" "$MASTERLIST" | wc -l)
+  nref=$(( (12*nref+9)/10 ))
+  [ "$nref" -gt "$NMATCH" ] && NMATCH=$nref
+else
+  echo "make_IN_files.src: WARNING no $MASTERLIST, keeping the $NMATCH brightest stars"
+fi
+# faint end of the window: the NMATCH-th brightest star of the first catalog
+# (in the box)
+for ref in *.xympqrds; do break; done
+MLO=$MBRIGHT
+MHI=$(awk -v b=$MBRIGHT -v xlo=$XLO -v xhi=$XHI -v ylo=$YLO -v yhi=$YHI \
+      "!/^#/ && NF && \$3 >= b && $inbox {print \$3}" "$ref" | sort -g |
+      head -$NMATCH | tail -1 | awk '{printf "%.2f", $1+0.01}')
+rm -f IN.xym2mat IN.img2sam_roman
+echo '000 "NEARBY_REF_STARS.XYIVB_targ" c0' > IN.xym2mat
+i=0
+for f in *.xympqrds; do
+  i=$((i+1))
+  n=$(printf '%03d' $i)
+  img=$DATADIR/${f%.xympqrds}.fits
+  if [ ! -f "$img" ]; then
+    echo "make_IN_files.src: the image of $f is not there: $img"
+    return 1
+  fi
+  gdc=$(awk '/^# *GDC_INP:/ {print $3; exit}' "$f")
+  [ -z "$gdc" ] && gdc=NONE
+  GDCPAR=''
+  if [ "$gdc" != NONE ]; then
+    if [ ! -f "$gdc" ]; then
+      echo "make_IN_files.src: the GDC file of $f is not there: $gdc"
+      return 1
+    fi
+    GDCPAR=" \"s$gdc\""
+  fi
+  # xym2mat only reads the first 200 characters of a line
+  line="$n \"$f\" c50 f0 \"m$MLO,$MHI\"$GDCPAR$XYPAR"
+  if [ ${#line} -gt 200 ]; then
+    echo "make_IN_files.src: more than 200 characters, shorten the GDC path: $line"
+    return 1
+  fi
+  echo "$line" >> IN.xym2mat
+  echo "$n $img 0 $gdc" >> IN.img2sam_roman
+done
+echo "make_IN_files.src: $FILT, $i catalogs; xym2mat window m$MLO,$MHI (the $NMATCH brightest stars of $ref)"
+[ "$BOX" -gt 0 ] && echo "  and x $XLO..$XHI, y $YLO..$YHI (+-$BOX pix around the target, raw catalog positions)"
+echo "  wrote IN.xym2mat ($(grep -c . IN.xym2mat) lines) and IN.img2sam_roman ($(grep -c . IN.img2sam_roman) lines)"

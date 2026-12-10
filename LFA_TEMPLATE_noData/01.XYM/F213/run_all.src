@@ -1,0 +1,155 @@
+# two-pass xym2mat -> xym2bar (same scheme as the HST 01.XYM directories)
+#   pass 1: reference = first exposure;  xym2bar with z0  -> MATCHUP.XYM.01
+#   pass 2: reference = MATCHUP.XYM.01;  xym2bar fits ZPs -> MATCHUP.XYM.02
+#           (also copied to MATCHUP.<filter>.XYM.02, <filter> = the name of
+#           this directory, or of the one above it if this one is XYM) and writes the link files LNK.nnn
+#           (one line per MATCHUP star per exposure) that
+#           generate_lightcurve_catalog.py reads
+# second filter (as in MORIA): run the master filter first and copy its
+#   MATCHUP.<master>.XYM.02 into this directory.  Pass 2 then uses it as the
+#   reference instead of MATCHUP.XYM.01 (line 000 of IN.xym2mat.2 and
+#   IN.xym2bar.2), and xym2bar runs with "I": MATCHUP.XYM.02 has one line
+#   per star of the master list, in the same order, in the master frame
+#   (mag 0 = found in fewer than NFRAC% of the catalogs).  Pass 1 is the same.
+# distortion: the catalogs keep the raw detector positions (OUT=xym...).
+#   The GDC file that rst1pass was run with (GDC_INP in the header of each
+#   catalog) is handed to xym2mat and xym2bar with "s", which apply it the
+#   way c8/c9 do for HST.  MATCHUP.XYM.nn, the MAT files and outputq.fits
+#   are then in the distortion-corrected frame of the first exposure; the
+#   LNK files still carry the raw positions.  A catalog made with no GDC=
+#   is left in the raw frame.
+# RA/Dec: matchup_radec.py adds RA, Dec, rsig, dsig (columns 18-21) to
+#   MATCHUP.XYM.02 and MATCHUP.<filter>.XYM.02, from the raw positions in
+#   the LNK files and the TAN-SIP WCS of each exposure (the r,d of the
+#   rst1pass catalogs leave out the SIP terms and are off by arcsec)
+# usage: source run_all.src
+USEGDC=1    # 0: ignore the GDC files and do everything in the raw frame
+# xym2bar (both passes) keeps the stars found in at least NFRAC% of the
+# catalogs, rounded up (80: 4 of 4, 4 of 5, 28 of 35; 75: 3 of 4)
+NFRAC=80
+# remove the outputs of the previous run
+find . -maxdepth 1 \( -name "MAT.[0-9][0-9][0-9]" -o -name "LNK.[0-9][0-9][0-9]" \) -delete
+# the filter = name of this directory (XYM/<filter>), or of the one above
+# it in the older <filter>/XYM layout
+FILT=$(basename "$PWD")
+[ "$FILT" = XYM ] && FILT=$(basename "$(dirname "$PWD")")
+# the master list of another filter, if one was copied in
+MASTER=$(find . -maxdepth 1 -name 'MATCHUP.*.XYM.02' ! -name "MATCHUP.$FILT.XYM.02" | sed 's|^\./||')
+if [ $(echo "$MASTER" | grep -c .) -gt 1 ]; then
+  echo "run_all.src: more than one master list here, keep only one:" $MASTER
+  return 1
+fi
+rm -f MATCHUP.XYMEEE MATCHUP.XYM.01 MATCHUP.XYM.02 "MATCHUP.$FILT.XYM.02"
+rm -f TRANS.xym2mat TRANS.xym2mat.1 TRANS.xym2mat.2
+rm -f TRANS.xym2bar TRANS.xym2bar.1 TRANS.xym2bar.2
+rm -f run_xym2mat_1.log run_xym2bar_1.log run_xym2mat_2.log run_xym2bar_2.log
+# build the IN.* files from the *.xympqrds catalogs present in this directory
+# (numbered in alphabetical order; the first one is the pass-1 reference)
+BARPAR='c50 f0'
+if [ -z "$(find . -maxdepth 1 -name '*.xympqrds' | head -1)" ]; then
+  echo "run_all.src: no *.xympqrds files in $PWD"
+  return 1
+fi
+# magnitude window of the stars xym2mat matches with: MBRIGHT to MFAINT, but
+# if that holds fewer than NMATCH stars of the reference catalog (small
+# cutouts) the faint limit goes down to the NMATCH-th brightest star
+# (xym2mat needs at least 25-50 stars to find the match)
+MBRIGHT=-13.5
+MFAINT=-10
+NMATCH=200
+for ref in *.xympqrds; do break; done
+mags=$(awk -v b=$MBRIGHT '!/^#/ && NF && $3 >= b {print $3}' "$ref" | sort -g | head -$NMATCH)
+nmatch=$(echo "$mags" | grep -c .)
+if [ "$nmatch" -lt 25 ]; then
+  echo "run_all.src: only $nmatch stars fainter than $MBRIGHT in $ref, xym2mat needs at least 25"
+  return 1
+fi
+MFAINT=$(echo "$mags" | awk -v f=$MFAINT '{m = $1}
+                END {if (m > f) printf "%.2f\n", m+0.01; else print f}')
+MATPAR="c50 f0 \"m$MBRIGHT,$MFAINT\""
+rm -f IN.xym2mat.1 IN.xym2mat.2 IN.xym2bar.1 IN.xym2bar.2
+i=0
+ngdc=0
+for f in *.xympqrds; do
+  i=$((i+1))
+  n=$(printf '%03d' $i)
+  # the GDC file this catalog was made with ("s" has to be in quotes)
+  GDCPAR=''
+  gdc=$(awk '/^# *GDC_INP:/ {print $3; exit}' "$f")
+  if [ "$USEGDC" = 1 ] && [ -n "$gdc" ] && [ "$gdc" != NONE ]; then
+    if [ ! -f "$gdc" ]; then
+      echo "run_all.src: the GDC file of $f is not there: $gdc"
+      return 1
+    fi
+    GDCPAR=" \"s$gdc\""
+    ngdc=$((ngdc+1))
+  fi
+  # xym2mat and xym2bar only read the first 200 characters of a line
+  line="$n \"$f\" $MATPAR$GDCPAR"
+  if [ ${#line} -gt 200 ]; then
+    echo "run_all.src: more than 200 characters, shorten the GDC path: $line"
+    return 1
+  fi
+  if [ $i -eq 1 ]; then
+    echo "000 \"$f\" $MATPAR$GDCPAR" >> IN.xym2mat.1
+    if [ -n "$MASTER" ]; then
+      echo "000 \"$MASTER\" c0" >> IN.xym2mat.2
+      echo "000 $MASTER c0"     >> IN.xym2bar.2
+    else
+      echo '000 "MATCHUP.XYM.01" c0' >> IN.xym2mat.2
+    fi
+  fi
+  echo "$line" >> IN.xym2mat.1
+  echo "$line" >> IN.xym2mat.2
+  echo "$n $f $BARPAR z0$GDCPAR" >> IN.xym2bar.1
+  echo "$n $f $BARPAR$GDCPAR"    >> IN.xym2bar.2
+done
+echo "run_all.src: $i catalogs, $ngdc with a distortion correction (GDC):"
+grep -o '"s[^"]*"' IN.xym2mat.2 | sort | uniq -c
+echo "run_all.src: xym2mat matches with m$MBRIGHT,$MFAINT ($nmatch stars of $ref)"
+if [ -n "$MASTER" ]; then
+  echo "run_all.src: pass 2 reference = $MASTER (master list, xym2bar I)"
+  echo "run_all.src: $FILT mags for master stars found in at least $(( (NFRAC*i+99)/100 )) of $i catalogs ($NFRAC%), 0 otherwise"
+else
+  echo "run_all.src: pass 2 reference = MATCHUP.XYM.01"
+  echo "run_all.src: xym2bar keeps stars found in at least $(( (NFRAC*i+99)/100 )) of $i catalogs ($NFRAC%)"
+fi
+source run_xym2mat_1.src > run_xym2mat_1.log 2>&1
+source run_xym2bar_1.src > run_xym2bar_1.log 2>&1
+# second filter: the pass-1 window holds the brightest stars of this filter,
+# which in a redder filter are the stars saturated (= missing) in the
+# master list, so xym2mat finds no match.  master_window.py matches
+# MATCHUP.XYM.01 to the master and moves the pass-2 window to the stars
+# that are in both (the master's own window, shifted by the zero point).
+# MWIN2="lo,hi" at the top of this block overrides it.
+MWIN2=''
+if [ -n "$MASTER" ]; then
+  if [ -z "$MWIN2" ]; then
+    win=$(python master_window.py "$MASTER" MATCHUP.XYM.01 "$ref" $MFAINT) || {
+      echo "run_all.src: master_window.py could not match MATCHUP.XYM.01 to $MASTER (set MWIN2 by hand)"
+      return 1
+    }
+    MWIN2=$(echo $win | awk '{print $1 "," $2}')
+  fi
+  sed -i '' "/^000 /!s/\"m$MBRIGHT,$MFAINT\"/\"m$MWIN2\"/" IN.xym2mat.2
+  echo "run_all.src: pass 2 window for $FILT m$MWIN2 (pass 1: m$MBRIGHT,$MFAINT)"
+fi
+source run_xym2mat_2.src > run_xym2mat_2.log 2>&1
+# xym2mat leaves the pass-1 MAT file in place when it finds no match, so
+# check that every pass-2 MAT file is new and has enough stars in it
+bad=''
+for m in MAT.[0-9][0-9][0-9](N); do
+  if [ ! $m -nt MATCHUP.XYM.01 ] || [ $(grep -c . $m) -lt 25 ]; then
+    bad="$bad $m($(grep -c . $m))"
+  fi
+done
+if [ -n "$bad" ]; then
+  echo "run_all.src: PROBLEM: pass-2 xym2mat did not match:$bad (stars); see run_xym2mat_2.log"
+  return 1
+fi
+echo "run_all.src: pass 2 xym2mat matched every catalog, stars per MAT file:" \
+     $(for m in MAT.[0-9][0-9][0-9](N); do grep -c . $m; done)
+source run_xym2bar_2.src > run_xym2bar_2.log 2>&1
+python matchup_radec.py MATCHUP.XYM.02 "MATCHUP.$FILT.XYM.02" || return 1
+# stack the exposures into outputq.fits using the pass-2 MAT files
+source run_img2sam.src

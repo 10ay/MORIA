@@ -1,0 +1,7 @@
+cp -p IN.xym2bar.1 IN.xym2bar
+# NIMMIN: keep the stars found in at least NFRAC% of the catalogs (rounded
+# up; NFRAC is set in run_all.src, 80 if this is run by itself)
+nimg=$(grep -c . IN.xym2bar)
+./xym2bar $(( (${NFRAC:-80}*nimg+99)/100 ))
+cp -p MATCHUP.XYMEEE MATCHUP.XYM.01
+cp -p TRANS.xym2bar TRANS.xym2bar.1

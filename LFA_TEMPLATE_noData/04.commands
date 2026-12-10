@@ -1,0 +1,66 @@
+04.EXTRACT_PSF -- build the empirical PSF from the PSF stars
+============================================================
+One directory per filter: 04.EXTRACT_PSF/<F>.  Two passes: pass 1 uses
+every PSF star, pass 2 only the ones you judged good.
+
+Lines starting with $ are commands; [ ] are things to check.
+
+cd 04.EXTRACT_PSF/<F>
+
+0. Copy in the files from 03.LOC_TRANS
+   $ cp ../../03.LOC_TRANS/<F>/img2extract_roman_psflist_simst.uvp.gz \
+        ../../03.LOC_TRANS/<F>/img2extract_roman_psflist_Cal.uvp.gz \
+        ../../03.LOC_TRANS/<F>/*.XYIVB_targ .
+   (uvp2psf_roman.F and run_uvp2psf_simst_{1,2}.src are already here)
+
+0b. Take the neighboring stars out of the pixels (crowded field)
+   $ python subtract_neighbors.py
+   [ ] "ZP iteration ...": converges, scatter over the PSF stars a few
+       hundredths of a mag (MB19008: F146 0.03, F213 0.09.
+       The ZP itself differs per filter: MB19008 F146 ~0.05, F213 ~-1.53)
+   [ ] the stacked profile "before -> after": the wings (3-8.5 pix) come
+       up to about the library ePSF in brackets (MB19008, 3-4 pix:
+       0.0020 -> 0.0026, library 0.0023)
+   [ ] img2extract_roman_psflist_simst_nbsub.uvp.gz written
+   (Every measured master-list star within 12 pix of a pixel is
+    subtracted with the library PSF of the detector, scaled from its
+    MATCHUP mag.  The input file is not changed; the run scripts below
+    use the _nbsub file and stop if it is older than the input, i.e.
+    rerun this after every new 03.LOC_TRANS extraction.)
+
+1. Make the pass-1 star list: star 1 (the target) = 0, every other = 1
+   $ awk '!/^#/ && NF {n++; printf "%2d   %d\n", n, (n==1 ? 0 : 1)}' \
+        NEARBY_SIM_STARS.XYIVB_targ > IN.good_psf_list.1
+   [ ] as many lines as star lines in NEARBY_SIM_STARS.XYIVB_targ
+
+2. Pass 1: PSF from all of the PSF stars
+   $ source run_uvp2psf_simst_1.src
+   [ ] "pixels from img2extract_roman_psflist_simst_nbsub.uvp.gz"
+   [ ] "wrote psfout_simst1.fits show_psf_simst1.fits show_str_simst1.fits"
+   (the PSF is set to 0 beyond 12 pix, where it is never used: no more
+    bright blocks in the corners of the grid)
+   [ ] the SHOW_STR table: NST dx dy fit-error Npix used-for-PSF
+
+3. Judge the stars
+   $ ds9 $PWD/show_str_simst1.fits        (full path: the ds9 alias needs it)
+   Each star is a 100-pix-wide column.  Rows 1-100 = star minus PSF
+   (MORIA's "bottom row": judge the stars on this), 101-200 data,
+   201-300 model, above that the residual of each exposure.
+   Column 1 = star 1 = the target.
+   [ ] note the stars with bad residuals (neighbors, bad pixels, ...)
+
+4. Make the pass-2 star list: put 0 next to the stars to drop
+   $ cp IN.good_psf_list.1 IN.good_psf_list.2
+   $ (edit IN.good_psf_list.2)
+
+5. Pass 2: PSF from the good stars only
+   $ source run_uvp2psf_simst_2.src
+   [ ] "wrote psfout_simst2.fits ..."
+   [ ] ds9 $PWD/show_str_simst2.fits: residuals smaller than in pass 1
+   [ ] ds9 $PWD/show_psf_simst2.fits: the PSF converges over the 6 iterations
+
+   psfout_simst2.fits is THE PSF for 06.FIT.
+
+
+NEXT: 06.FIT/<F>/1star-fit (and 2star-fit)
+   $ cp 04.EXTRACT_PSF/<F>/psfout_simst2.fits 06.FIT/<F>/1star-fit/

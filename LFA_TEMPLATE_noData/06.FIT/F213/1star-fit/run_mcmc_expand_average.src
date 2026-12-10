@@ -1,0 +1,20 @@
+# FIT step 2 (MORIA mcmc_expand_average): expand the MCMC chain of step 1
+# (repeated steps are stored as one number) and average it after a burn-in
+# of NSKIP steps -> expanded_mcmc.txt and the mean +- RMS of each parameter
+# usage: source run_mcmc_expand_average.src
+NSKIP=50000
+IN=IN.uvp2tri_NOscon_fs_asym_mcmc
+TAG=$(sed -n 3p $IN | awk '{print $1}')
+CHAIN=uvp2tri_scon_fsky_$TAG.07.mcmc
+if [ ! -f $CHAIN ]; then
+  echo "run_mcmc_expand_average.src: $CHAIN is not here (run run_uvp2tri_NOscon_fs_asym_mcmc.src first)"
+  return 1
+fi
+if [ ! -x mcmc_expand_average ] || [ mcmc_expand_average.F -nt mcmc_expand_average ]; then
+  gfortran -O2 mcmc_expand_average.F -o mcmc_expand_average || return 1
+fi
+# take out the lines with *** (Fortran overflow), as MORIA does
+nbad=$(grep -c '^ *\*\*\*' $CHAIN)
+grep -v '^ *\*\*\*' $CHAIN > $CHAIN.clean
+[ "$nbad" -gt 0 ] && echo "run_mcmc_expand_average.src: took $nbad lines with *** out of $CHAIN"
+./mcmc_expand_average $CHAIN.clean $NSKIP | tee run_mcmc_expand_average.log

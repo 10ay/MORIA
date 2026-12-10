@@ -2,3 +2,6 @@ numpy
 astropy
 pandas
 matplotlib
+asdf
+gwcs
+roman_datamodels

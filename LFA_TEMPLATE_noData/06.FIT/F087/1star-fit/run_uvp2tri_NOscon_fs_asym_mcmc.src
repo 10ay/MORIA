@@ -1,0 +1,40 @@
+# FIT step 1 (MORIA uvp2tri_scon_fs_asym_mcmc): fit the target's pixels with
+# the EXTRACT_PSF PSF by MCMC (1, 2 or 3 point sources + one sky per
+# exposure), removing the worst pixel and re-running while its chi^2 is above
+# chi2cut.  The parameters are in IN.uvp2tri_NOscon_fs_asym_mcmc.
+# usage: source run_uvp2tri_NOscon_fs_asym_mcmc.src
+IN=IN.uvp2tri_NOscon_fs_asym_mcmc
+FILT=$(basename "$(dirname "$PWD")")
+if [ ! -f $IN ]; then
+  echo "run_uvp2tri_NOscon_fs_asym_mcmc.src: $IN is not here"
+  [ -f $IN.template ] && echo "  (copy $IN.template to $IN and set the starting positions/fluxes)"
+  return 1
+fi
+if [ ! -x uvp2tri_roman ] || [ uvp2tri_roman.F -nt uvp2tri_roman ]; then
+  gfortran -O2 uvp2tri_roman.F -o uvp2tri_roman || return 1
+fi
+# the target's pixels: the .uvp file of LOC_TRANS step 3 (with the ERR column)
+LOCDIR=../../../03.LOC_TRANS/$FILT
+[ -d "$LOCDIR" ] || LOCDIR=../../../LOC_TRANS/$FILT
+cp -p $LOCDIR/img2extract_roman_psflist_simst.uvp.gz . || return 1
+PSF=$(sed -n 1p $IN | awk '{print $1}')
+TAG=$(sed -n 3p $IN | awk '{print $1}')
+if [ ! -f "$PSF" ]; then
+  echo "run_uvp2tri_NOscon_fs_asym_mcmc.src: the PSF file $PSF (line 1 of $IN) is not here"
+  return 1
+fi
+# uvp2tri_roman will not overwrite its output files
+find . -maxdepth 1 -name "uvp2tri_scon_fsky_$TAG.0[1-8].*" -delete
+gunzip -c img2extract_roman_psflist_simst.uvp.gz > img2extract_roman_psflist_simst.uvp
+./uvp2tri_roman < $IN > run_uvp2tri_NOscon_fs_asym_mcmc.log 2>&1
+rm -f img2extract_roman_psflist_simst.uvp
+if [ ! -f uvp2tri_scon_fsky_$TAG.05.final_fit ]; then
+  echo "run_uvp2tri_NOscon_fs_asym_mcmc.src: uvp2tri_roman failed, see run_uvp2tri_NOscon_fs_asym_mcmc.log:"
+  tail -8 run_uvp2tri_NOscon_fs_asym_mcmc.log
+  return 1
+fi
+echo "run_uvp2tri_NOscon_fs_asym_mcmc.src: $FILT $(basename $PWD) done"
+grep 'accepted, rejected' run_uvp2tri_NOscon_fs_asym_mcmc.log | tail -1 |
+  awk '{printf "  last MCMC run: %d accepted, %d rejected (acceptance rate %.3f)\n", $(NF-1), $NF, $(NF-1)/($(NF-1)+$NF)}'
+echo "  pixels removed (chi2 > chi2cut): $(grep -c 'removing pix' run_uvp2tri_NOscon_fs_asym_mcmc.log)"
+sed -n '/# BEST-FIT MODEL/,/A1_min/p' uvp2tri_scon_fsky_$TAG.05.final_fit

@@ -1,0 +1,210 @@
+01.XYM -- source finding and the master star list
+=================================================
+Target: <TARGET NAME>, RA <RA> Dec <DEC>                    (fill in)
+Data:   full-chip <DET> images, 00.DATA/<F>/*_cal.fits (SCI, DQ, ERR)
+        F146: <N> exposures, F213: <N>, F087: <N>.  The target is at
+        about x <X>, y <Y> (raw pixels) in every exposure.
+        (all from 00.commands step 3: python target_info.py <RA> <DEC>)
+
+Before this: 00.commands (convert, target_info.py, make_dumo_fits.py).
+
+One directory per filter: 01.XYM/<F>.  Run the MASTER filter (F146) first,
+then F213 and F087 against it, in either order (MORIA style: master list =
+F814W, others = F606W).  Each of them only needs the F146 master list.
+The scripts (from xym_source_files/) are already in all three directories.
+
+Lines starting with $ are commands; [ ] are things to check.
+
+Set the detector once per terminal (the DET= line of target_info.py):
+   $ DET=WFI..                       (e.g. DET=WFI07 for MB19008)
+The rst1pass commands below pick the library PSF and GDC of $DET.
+
+
+MASTER FILTER (F146)
+--------------------
+cd 01.XYM/F146
+
+1. Find the stars in every exposure (raw positions + GDC header)
+   $ ls ../../00.DATA/F146/ASDFs/*.asdf | xargs -P 12 -n 1 sh -c \
+       'rst1pass HMIN=3 FMIN=800 PIXFIT=5x5 PSF=/Users/skterry/code/fortran/rst/PSFs/F146/F146_'$DET'_stdpsf_101.fits GDC=/Users/skterry/code/fortran/rst/GDCs/STDGDC_ROMAN_'$DET'.fits OUT=xympqrds "$0" > $(basename "$0" .fits).log 2>&1'
+   [ ] one *_cal.xympqrds per image:  ls *.xympqrds | wc -l   -> the
+       number of F146 exposures
+   [ ] head -30 of one *.log: the PSF and GDC file names have your DET
+       (an empty $DET gives "F146__stdpsf_101.fits": set DET first)
+   (OUT must start with x y m, the raw positions -- not u v w.
+    Full chips: a few minutes per image.)
+
+2. Two-pass xym2mat -> xym2bar, then the stacked image
+   $ source run_all.src
+   [ ] "N catalogs, N with a distortion correction (GDC)"
+   [ ] "pass 2 reference = MATCHUP.XYM.01"   (no other master list here)
+   [ ] the pass-1 window is the default m-13.5,-10 (MB19008: ~4800 stars
+       per MAT file in pass 2)
+   [ ] MATCHUP.F146.XYM.02 and outputq.fits exist.  With only ASDFs,
+       img2sam_roman stacks the _cal.asdf files directly ("25 images,
+       0 _cal.fits and 25 _cal.asdf"; ~2 s per image), and the WCS of
+       exposure 001 comes from asdf_wcs_hdr.py (<name>.wcshdr here).  A
+       _cal.fits in 00.DATA/F146/ is used instead of its .asdf if there
+       is one.  (03.LOC_TRANS still needs the _cal.fits: roman2fits)
+   [ ] "matchup_radec.py: N of N stars with RA/Dec; median rsig .. dsig ..
+       mas" (a few mas; M13: 2.4, 3.1).  MATCHUP columns 18-21 are RA,
+       Dec (deg, from the TAN-SIP WCS of each exposure), rsig, dsig (mas)
+   (If it stops, the logs are run_xym2mat_1/2.log, run_xym2bar_1/2.log
+    and run_img2sam.log.  "PROBLEM: pass-2 xym2mat did not match" with
+    one MAT file of ~200 stars and the rest ~0: look at the images first
+    (MB19008: pure data + dumo had flattened the bright stars), not at the
+    magnitude window.)
+
+3. Diagnostic plots (optional)
+   $ python plots.py MATCHUP.XYM.02
+
+
+OTHER FILTER (F087)
+-------------------
+cd 01.XYM/F087
+
+0. Copy in the master list
+   $ cp ../F146/MATCHUP.F146.XYM.02 .
+   (Only ONE MATCHUP.<other filter>.XYM.02 may be in the directory.)
+
+1. Find the stars: same command as for F146, with F146 -> F087 in the
+   image directory AND in the PSF file name
+   $ ls ../../00.DATA/F087/ASDFs/*.asdf | xargs -P 12 -n 1 sh -c \
+       'rst1pass HMIN=3 FMIN=1000 PIXFIT=5x5 PSF=/Users/skterry/code/fortran/rst/PSFs/F087/F087_'$DET'_stdpsf_101.fits GDC=/Users/skterry/code/fortran/rst/GDCs/STDGDC_ROMAN_'$DET'.fits OUT=xympqrds "$0" > $(basename "$0" .fits).log 2>&1'
+   [ ] ls *.xympqrds | wc -l   -> the number of F087 exposures
+
+2. Match to the master list
+   $ source run_all.src
+   [ ] "pass 2 reference = MATCHUP.F146.XYM.02 (master list, xym2bar I)"
+   [ ] "pass 2 window for F087 m<lo>,<hi>": master_window.py matched
+       MATCHUP.XYM.01 to the master (frame offset < 1 pix expected, the
+       same pointing) and set the pass-2 window to the F087 stars that
+       are in the F146 master (not saturated there).  The ZP it prints
+       is F087's own (F213's was ~ -1.7 for MB19008; F087 differs)
+   [ ] "pass 2 xym2mat matched every catalog" (a few thousand stars per
+       MAT file); run_all.src stops with PROBLEM before xym2bar otherwise
+   [ ] MATCHUP.F087.XYM.02 exists and has as many star lines as the master:
+       $ grep -vc '^#' MATCHUP.F146.XYM.02 MATCHUP.F087.XYM.02
+   (mag 0 in MATCHUP.F087.XYM.02 = found in fewer than NFRAC% (run_all.src; 75 for M13) of the F087
+    exposures; take positions from the master list.)
+   [ ] how many master stars are measured in F087:
+       $ awk '!/^#/ && $3 != 0' MATCHUP.F087.XYM.02 | wc -l
+       (expect fewer than in F213: F087 is bluer and the bulge is
+        reddened, so the faint stars drop out sooner; the bright ones
+        should still be nearly all measured)
+
+3. Diagnostic plots (optional)
+   $ python plots.py MATCHUP.XYM.02
+
+
+OTHER FILTER (F213)
+-------------------
+cd 01.XYM/F213
+
+0. Copy in the master list
+   $ cp ../F146/MATCHUP.F146.XYM.02 .
+   (Only ONE MATCHUP.<other filter>.XYM.02 may be in the directory.)
+
+1. Find the stars: same command as for F146, with F146 -> F213 in the
+   image directory AND in the PSF file name
+   $ ls ../../00.DATA/F213/ASDFs/*.asdf | xargs -P 12 -n 1 sh -c \
+       'rst1pass HMIN=3 FMIN=1000 PIXFIT=5x5 PSF=/Users/skterry/code/fortran/rst/PSFs/F213/F213_'$DET'_stdpsf_101.fits GDC=/Users/skterry/code/fortran/rst/GDCs/STDGDC_ROMAN_'$DET'.fits OUT=xympqrds "$0" > $(basename "$0" .fits).log 2>&1'
+   [ ] ls *.xympqrds | wc -l   -> the number of F213 exposures
+
+2. Match to the master list
+   $ source run_all.src
+   [ ] "pass 2 reference = MATCHUP.F146.XYM.02 (master list, xym2bar I)"
+   [ ] "pass 2 window for F213 m<lo>,<hi>": master_window.py matched
+       MATCHUP.XYM.01 to the master (frame offset < 1 pix, ZP ~ -1.7 for
+       MB19008) and moved the pass-2 window off the F213 stars that are
+       saturated in F146 (the pass-1 window -13.5,-10 is almost only those)
+   [ ] "pass 2 xym2mat matched every catalog" (MB19008: ~4600 stars per
+       MAT file); run_all.src stops with PROBLEM before xym2bar otherwise
+   [ ] MATCHUP.F213.XYM.02 exists and has as many star lines as the master:
+       $ grep -vc '^#' MATCHUP.F146.XYM.02 MATCHUP.F213.XYM.02
+   (mag 0 in MATCHUP.F213.XYM.02 = found in fewer than NFRAC% (run_all.src; 75 for M13) of the F213
+    exposures, e.g. in fewer than 4 of 5; take positions from the master list.)
+   [ ] most master stars measured (MB19008: 85884 of 113261; ~99% of the
+       stars brighter than F146 -10):
+       $ awk '!/^#/ && $3 != 0' MATCHUP.F213.XYM.02 | wc -l
+
+3. Diagnostic plots (optional)
+   $ python plots.py MATCHUP.XYM.02
+
+
+OTHER FILTER (F062)
+-------------------
+cd 01.XYM/F062
+
+0. Copy in the master list
+   $ cp ../F146/MATCHUP.F146.XYM.02 .
+   (Only ONE MATCHUP.<other filter>.XYM.02 may be in the directory.)
+
+1. Find the stars: same command as for F146, with F146 -> F062 in the
+   image directory AND in the PSF file name
+   $ ls ../../00.DATA/F062/ASDFs/*.asdf | xargs -P 12 -n 1 sh -c \
+       'rst1pass HMIN=3 FMIN=15 PIXFIT=3x3 PSF=/Users/skterry/code/fortran/rst/PSFs/F062/STDPSF_RST_WFI14_F062_1x1.fits GDC=/Users/skterry/code/fortran/rst/GDCs/STDGDC_ROMAN_'$DET'.fits OUT=xympqrds "$0" > $(basename "$0" .fits).log 2>&1'
+   [ ] ls *.xympqrds | wc -l   -> the number of F213 exposures
+
+2. Match to the master list
+   $ source run_all.src
+   [ ] "pass 2 reference = MATCHUP.F146.XYM.02 (master list, xym2bar I)"
+   [ ] "pass 2 window for F062 m<lo>,<hi>": master_window.py matched
+       MATCHUP.XYM.01 to the master (frame offset < 1 pix, ZP ~ -1.7 for
+       MB19008) and moved the pass-2 window off the F062 stars that are
+       saturated in F146 (the pass-1 window -13.5,-10 is almost only those)
+   [ ] "pass 2 xym2mat matched every catalog" (MB19008: ~4600 stars per
+       MAT file); run_all.src stops with PROBLEM before xym2bar otherwise
+   [ ] MATCHUP.F062.XYM.02 exists and has as many star lines as the master:
+       $ grep -vc '^#' MATCHUP.F146.XYM.02 MATCHUP.F062.XYM.02
+   (mag 0 in MATCHUP.F062.XYM.02 = found in fewer than NFRAC% (run_all.src; 75 for M13) of the F213
+    exposures, e.g. in fewer than 4 of 5; take positions from the master list.)
+   [ ] most master stars measured (MB19008: 85884 of 113261; ~99% of the
+       stars brighter than F146 -10):
+       $ awk '!/^#/ && $3 != 0' MATCHUP.F213.XYM.02 | wc -l
+
+3. Diagnostic plots (optional)
+   $ python plots.py MATCHUP.XYM.02
+
+
+OTHER FILTER (F158)
+-------------------
+cd 01.XYM/F087
+
+0. Copy in the master list
+   $ cp ../F146/MATCHUP.F146.XYM.02 .
+   (Only ONE MATCHUP.<other filter>.XYM.02 may be in the directory.)
+
+1. Find the stars: same command as for F146, with F146 -> F158 in the
+   image directory AND in the PSF file name
+   $ ls ../../00.DATA/F158/ASDFs/*.asdf | xargs -P 12 -n 1 sh -c \
+       'rst1pass HMIN=3 FMIN=15 PIXFIT=3x3 PSF=/Users/skterry/code/fortran/rst/PSFs/F158/STDPSF_RST_WFI14_F158_1x1.fits GDC=/Users/skterry/code/fortran/rst/GDCs/STDGDC_ROMAN_'$DET'.fits OUT=xympqrds "$0" > $(basename "$0" .fits).log 2>&1'
+   [ ] ls *.xympqrds | wc -l   -> the number of F087 exposures
+
+2. Match to the master list
+   $ source run_all.src
+   [ ] "pass 2 reference = MATCHUP.F146.XYM.02 (master list, xym2bar I)"
+   [ ] "pass 2 window for F158 m<lo>,<hi>": master_window.py matched
+       MATCHUP.XYM.01 to the master (frame offset < 1 pix expected, the
+       same pointing) and set the pass-2 window to the F158 stars that
+       are in the F146 master (not saturated there).  The ZP it prints
+       is F158's own (F213's was ~ -1.7 for MB19008; F158 differs)
+   [ ] "pass 2 xym2mat matched every catalog" (a few thousand stars per
+       MAT file); run_all.src stops with PROBLEM before xym2bar otherwise
+   [ ] MATCHUP.F158.XYM.02 exists and has as many star lines as the master:
+       $ grep -vc '^#' MATCHUP.F146.XYM.02 MATCHUP.F158.XYM.02
+   (mag 0 in MATCHUP.F158.XYM.02 = found in fewer than NFRAC% (run_all.src; 75 for M13) of the F158
+    exposures; take positions from the master list.)
+   [ ] how many master stars are measured in F087:
+       $ awk '!/^#/ && $3 != 0' MATCHUP.F158.XYM.02 | wc -l
+       (expect fewer than in F213: F087 is bluer and the bulge is
+        reddened, so the faint stars drop out sooner; the bright ones
+        should still be nearly all measured)
+
+3. Diagnostic plots (optional)
+   $ python plots.py MATCHUP.XYM.02
+
+
+NEXT: 02.CMD
+   $ cp 01.XYM/F146/MATCHUP.F146.XYM.02 01.XYM/F213/MATCHUP.F213.XYM.02 \
+        01.XYM/F087/MATCHUP.F087.XYM.02 02.CMD/

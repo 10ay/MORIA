@@ -1,0 +1,63 @@
+06.FIT -- MCMC fit of the target with the PSF (1 or 2 stars)
+=============================================================
+One directory per filter and model: 06.FIT/<F>/1star-fit, 06.FIT/<F>/2star-fit.
+(05.KECK_TRANS of MORIA is skipped: no Keck data.)  Do the 1-star fit
+first; the 2-star fit uses the same steps.
+
+Lines starting with $ are commands; [ ] are things to check.
+
+cd 06.FIT/<F>/1star-fit
+
+0. Copy in the PSF from 04.EXTRACT_PSF
+   $ cp ../../../04.EXTRACT_PSF/<F>/psfout_simst2.fits .
+   (The target's pixels, img2extract_roman_psflist_simst.uvp.gz, are
+    copied from ../../../03.LOC_TRANS/<F> by the run script itself.)
+
+1. Check the input file IN.uvp2tri_NOscon_fs_asym_mcmc, line by line:
+     1  PSF file                     psfout_simst2.fits
+     2  input tag                    simst
+     3  output tag                   <F>  (outputs uvp2tri_scon_fsky_<F>.*)
+     4  sep12x sig12x sep12y sig12y  0.0 99999. 0.0 99999.  (no prior)
+     5  x1 y1 x2 y2 x3 y3 f1 f2      starting guesses (pix from the target,
+                                     flux fractions)
+                                     1 star: 0 0 0 0 0 0 1 0
+     6  dr1 dr2 dr3 df1 df2          MCMC step sizes; 1 star: 0.01 0 0 0 0
+     7  fudge                        1.0  (read, not used)
+     8  Nmcmc                        150000
+     (F146/1star-fit has the values OB130341 ended with: step 0.02,
+      Nmcmc 300000; F213/1star-fit and F087/1star-fit have 0.01 and
+      150000)
+     9  box and chi2cut              -3.5 3.5 -3.5 3.5 45
+   For the 2-star fit:  $ cp IN.uvp2tri_NOscon_fs_asym_mcmc.template IN.uvp2tri_NOscon_fs_asym_mcmc
+   and set line 5 to the blend's starting positions and fluxes
+   (f1 + f2 = 1) and line 6 to nonzero steps for star 2.  (Line 5 of
+   the .template, -0.5 0.25 0.5 -0.17 ..., is an example from an earlier
+   target, not a guess for this one.)
+
+2. Run the fit (slow: MCMC)
+   $ source run_uvp2tri_NOscon_fs_asym_mcmc.src
+   [ ] "<F> 1star-fit done"
+   [ ] acceptance rate: roughly 0.2-0.5; far off -> change the steps (line 6)
+   [ ] pixels removed (chi2 > chi2cut): a handful, not hundreds
+   [ ] the BEST-FIT MODEL block (also in uvp2tri_scon_fsky_<F>.05.final_fit)
+
+3. Expand and average the chain after the burn-in (NSKIP = 50000 steps,
+   set at the top of the script)
+   $ source run_mcmc_expand_average.src
+   [ ] mean +- RMS of each parameter; expanded_mcmc.txt written
+
+4. Corner plot, without the burn-in (expanded_mcmc.txt has every step;
+   use the same NSKIP as step 3)
+   $ python ../../plot_corners.py expanded_mcmc.txt --burn 50000 --exclude flux1
+     (1 star: flux1 = A0, so it is left out; 2 stars: drop --exclude)
+   [ ] expanded_mcmc_corner.pdf / .png: no chain stuck on a boundary
+
+5. Position contours on the supersampled image (the Roman version of
+   the HST 1star-contour plots; no DS9 PNG needed)
+   $ python ../../plot_position_contours.py --burn 50000
+   [ ] <F>_position_contours.pdf / .png: left, the star (+-6 pix) in
+       data - sky and in the residual; right, close-ups (+-0.5 pix) of the 68.3 / 95.5
+       / 99.7% contours.  2-star fit: both stars get contours.
+   (--half data|residual|both, --zoom, --zoomc, --vmin/--vmax; -h for all)
+
+Then the same in ../2star-fit (copy psfout_simst2.fits there too).
