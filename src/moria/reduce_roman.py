@@ -30,7 +30,7 @@ from moria import roman_gdc
 # Written by Dex Code#
 ######################
 # Data preparation, everything before STEP 1
-libr_url = "https://www.stsci.edu/~jayander/rst1pass_path/LIB"
+libr_url = "https://www.stsci.edu/~jayander/RST1PASS/LIB"
 rst1pass_path = Path(__file__).parent / "fortran_compile" / "rst1pass.e"
 
 
@@ -134,6 +134,7 @@ def download_file(url, file):
     file.parent.mkdir(parents=True, exist_ok=True)
     print("Downloading file:", file.name)
     # download into a temporary name first
+    temporary_file = file.with_name(file.name + ".part")
     urllib.request.urlretrieve(url, temporary_file)
     temporary_file.rename(file)
 
@@ -524,6 +525,7 @@ def make_matchup_files(directory, master_filter, n_at_once=5):
     for star_list in sorted(xym_folder.glob("F*/*.xympqrds")):
         clean_star_list(star_list)
     ok, report = run_all_src(xym_folder / master_filter)
+    print(report)
     if not ok:
         return
     other_folders = []
@@ -579,7 +581,7 @@ def run_all_src(folder):
     matchup_file = folder / f"MATCHUP.{filter_name}.XYM.02"
     
     if result.returncode != 0 or not matchup_file.exists():
-        report.append(f"  THere is a problem. See {log_file} and the other .log files in {folder}")
+        report.append(f"  There is a problem. See {log_file} and the other .log files in {folder}")
         return False, "\n".join(report)
         
     report.append(f"  {matchup_file.name}: {count_stars(matchup_file)} stars")
@@ -588,7 +590,7 @@ def run_all_src(folder):
         named_stack = name_the_stack(folder)
         report.append(f"  {named_stack.name} (= outputq.fits), which is the stack of the images")
     else:
-        report.append(f"There is no new outputq.fits. See {folder / 'run_img2sam.log'}")
+        report.append(f"  There is no new outputq.fits. See {folder / 'run_img2sam.log'}")
     return True, "\n".join(report)
 
 
@@ -807,6 +809,8 @@ def run_script(folder, command, log_name):
         result = subprocess.run(["zsh", "-c", command], cwd=folder, env=settings,
                                 stdout=log, stderr=subprocess.STDOUT)
     output = log_file.read_text(errors="replace")
+    for line in output.splitlines():
+        print("  " + line)
     # run_xym2mat.src does not stop with an error, it prints PROBLEM
     return result.returncode == 0 and "PROBLEM" not in output
 
@@ -845,6 +849,8 @@ def loc_trans(directory, master_filter):
     for filter_name in filters_master_first(directory, master_filter):
         folder = make_filter_folder(directory / "03.LOC_TRANS", filter_name, loc_trans_scripts)
         make_xym_programs_runnable(folder)
+        set_line(folder / "make_IN_files.src", "MASTERLIST=",
+                 f"MASTERLIST=../../02.CMD/MATCHUP.{master_filter}.XYM.02")
         # copy in the star lists
         for star_list in sorted((directory / "02.CMD").glob("*.XYIVB_targ")):
             shutil.copy2(star_list, folder / star_list.name)
@@ -1112,11 +1118,12 @@ def run_fit(directory, filter_name, fit_folder):
     print(f"\n06.FIT/{filter_name}/{fit_folder}")
     if not (folder / "IN.uvp2tri_NOscon_fs_asym_mcmc").exists():
         print(f"Run the fit_dataprep cell first)")
-        return 
-        
+        return f"{filter_name}/{fit_folder}: not run"
+
     if not run_script(folder, "source run_uvp2tri_NOscon_fs_asym_mcmc.src",
                       "run_uvp2tri_NOscon_fs_asym_mcmc_src.log"):
-        print(f"See " f"{folder / 'run_uvp2tri_NOscon_fs_asym_mcmc.log'}")
+        print(f"See {folder / 'run_uvp2tri_NOscon_fs_asym_mcmc.log'}")
+        return f"{filter_name}/{fit_folder}: failed"
 
     run_script(folder, "source run_mcmc_expand_average.src", "run_mcmc_expand_average_src.log")
     # Plot corners and contours
