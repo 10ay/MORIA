@@ -21,6 +21,12 @@ dependencies = [
   "asdf",
   "gwcs",
   "roman_datamodels",
+  "scipy",
+  "astroquery",
+  "astrocut",
+  "plotly",
+  "corner",
+  "smplotlib",
 ]
 
 [project.urls]

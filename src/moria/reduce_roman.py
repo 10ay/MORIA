@@ -10,7 +10,6 @@ import urllib.request
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-
 import asdf
 import matplotlib.pyplot as plt
 import numpy as np
@@ -31,10 +30,8 @@ from moria import roman_gdc
 # Written by Dex Code#
 ######################
 # Data preparation, everything before STEP 1
-# where Jay Anderson keeps the library PSFs and distortion (GDC) files
-LIBRARY_URL = "https://www.stsci.edu/~jayander/RST1PASS/LIB"
-# rst1pass, compiled by the Makefile (pip install -e .) in src/moria/fortran_compile/
-RST1PASS = Path(__file__).parent / "fortran_compile" / "rst1pass.e"
+libr_url = "https://www.stsci.edu/~jayander/rst1pass_path/LIB"
+rst1pass_path = Path(__file__).parent / "fortran_compile" / "rst1pass.e"
 
 
 def data_prep_early(directory, download_folder, library_folder):
@@ -43,12 +40,7 @@ def data_prep_early(directory, download_folder, library_folder):
     2. copy the 01.XYM scripts into 01.XYM/<F>/
     3. copy rst1pass into 01.XYM/
     4. download the library PSF of every filter + detector, and the
-       distortion file (GDC) of every detector, into library_folder
-    5. directory is the analysis folder.
-    6. downlaod_folder is where the downloaded data is.
-    7. library_folder is where the PSF and GDC files are kept. 
-
-    Files that are already there are not copied or downloaded again.
+       distortion file (GDC) of every detector.
     """
     directory = Path(directory)
     download_folder = Path(download_folder)
@@ -63,17 +55,14 @@ def data_prep_early(directory, download_folder, library_folder):
 def copy_downloaded_data(download_folder, data_folder):
     """
     Copy every <F>/ASDFs/*.asdf of download_folder into data_folder/<F>/ASDFs/.
-    Returns the list of filters, e.g. ['F062', 'F106', ..., 'F213'].
+    Returns the list of filters.
     """
     filters = []
-
     for source_folder in sorted(download_folder.glob("F*/ASDFs")):
-        filter_name = source_folder.parent.name           # e.g. 'F213'
+        filter_name = source_folder.parent.name
         filters.append(filter_name)
-
         destination_folder = data_folder / filter_name / "ASDFs"
         destination_folder.mkdir(parents=True, exist_ok=True)
-
         asdf_files = sorted(source_folder.glob("*.asdf"))
         n_copied = 0
         for asdf_file in asdf_files:
@@ -81,27 +70,23 @@ def copy_downloaded_data(download_folder, data_folder):
             if not new_file.exists():
                 shutil.copy2(asdf_file, new_file)
                 n_copied = n_copied + 1
-
-        print(f"00.DATA/{filter_name}: {len(asdf_files)} ASDF files, {n_copied} newly copied")
+        print(f"00.DATA/{filter_name}: {len(asdf_files)} ASDF files.")
 
     if len(filters) == 0:
-        print("No <F>/ASDFs folders in", download_folder)
+        print("There are no ASDF files in the following folders:", download_folder)
 
     return filters
 
 
 def copy_xym_scripts(directory, filters):
     """
-    Copy the scripts of xym_source_files/ (run_all.src, xym2mat, xym2bar, ...)
+    Copy the scripts of scripts/01.XYM/ 
     into 01.XYM/<F>/ for every filter.
-    A script that is already in 01.XYM/<F>/ is kept as it is.
     """
-    script_folder = directory / "xym_source_files"
-
+    script_folder = directory / "scripts" / "01.XYM"
     for filter_name in filters:
         destination_folder = directory / "01.XYM" / filter_name
         destination_folder.mkdir(parents=True, exist_ok=True)
-
         n_copied = 0
         for script in sorted(script_folder.iterdir()):
             new_file = destination_folder / script.name
@@ -109,20 +94,15 @@ def copy_xym_scripts(directory, filters):
                 shutil.copy2(script, new_file)
                 n_copied = n_copied + 1
 
-        print(f"01.XYM/{filter_name}: {n_copied} scripts newly copied")
-
 
 def copy_rst1pass(xym_folder):
     """
     Copy rst1pass.e into 01.XYM/ (rst1pass finds the stars in every image).
     """
-    if not RST1PASS.exists():
+    if not rst1pass_path.exists():
         raise FileNotFoundError(
-            f"{RST1PASS} does not exist: compile it with `pip install -e .` "
-            "in MORIA (or `make -f Makefile.txt rst1pass.e` in fortran_compile)")
-
-    shutil.copy2(RST1PASS, xym_folder / "rst1pass.e")
-    print("01.XYM: rst1pass.e copied")
+            f"{rst1pass_path} does not exist. Compile it in src/fortran_compile.")
+    shutil.copy2(rst1pass_path, xym_folder / "rst1pass.e")
 
 
 def download_library_files(data_folder, library_folder):
@@ -131,23 +111,17 @@ def download_library_files(data_folder, library_folder):
     distortion file (GDC) of every detector, into library_folder.
     """
     detectors = []
-
-    print("Library PSFs:")
     for asdf_file in sorted(data_folder.glob("F*/ASDFs/*_cal.asdf")):
-        filter_name = asdf_file.parent.parent.name                  # e.g. 'F213'
-        detector = asdf_file.name.split("_")[2].upper()             # 'wfi10' -> 'WFI10'
-
+        filter_name = asdf_file.parent.parent.name
+        detector = asdf_file.name.split("_")[2].upper()
         psf_name = f"STDPSF_RST_{filter_name}_{detector}_5x5_101x101.fits"
-        psf_url = f"{LIBRARY_URL}/STDPSFs/{filter_name}/{psf_name}"
+        psf_url = f"{libr_url}/STDPSFs/{filter_name}/{psf_name}"
         download_file(psf_url, library_folder / "STDPSFs" / filter_name / psf_name)
-
         if detector not in detectors:
             detectors.append(detector)
-
-    print("Library distortion files (GDCs):")
     for detector in detectors:
         gdc_name = f"STDGDC_ROMAN_{detector}_v2.fits"
-        gdc_url = f"{LIBRARY_URL}/STDGDCs/V2/{gdc_name}"
+        gdc_url = f"{libr_url}/STDGDCs/V2/{gdc_name}"
         download_file(gdc_url, library_folder / "STDGDCs" / gdc_name)
 
 
@@ -156,29 +130,21 @@ def download_file(url, file):
     Download url into file, unless the file is already there.
     """
     if file.exists():
-        print("  already there:", file.name)
         return
-
     file.parent.mkdir(parents=True, exist_ok=True)
-    print("  downloading:", file.name)
-
-    # Download into a temporary name first, so that a stopped download
-    # never leaves a broken file with the right name behind.
-    temporary_file = file.with_name(file.name + ".part")
+    print("Downloading file:", file.name)
+    # download into a temporary name first
     urllib.request.urlretrieve(url, temporary_file)
     temporary_file.rename(file)
 
-# Small helpers used by the steps below
+
 def detector_of(file):
-    """
-    The detector of an image, read from its file name, e.g.
-    r0105403009001001001_0001_wfi10_f213_cal.fits  ->  'WFI10'
-    """
+    """The detector of an image from its file name (..._wfi10_f213_cal.fits gives WFI10)."""
     return Path(file).name.split("_")[2].upper()
 
 
 def filters_with_images(directory):
-    """The filters with _cal.fits images in 00.DATA, e.g. ['F062', ..., 'F213']."""
+    """The filters with _cal.fits images in 00.DATA."""
     filters = []
     for filter_folder in sorted((Path(directory) / "00.DATA").glob("F*")):
         if len(list(filter_folder.glob("*_cal.fits"))) > 0:
@@ -188,31 +154,29 @@ def filters_with_images(directory):
 
 def choose_master_filter(directory, preferred="F213"):
     """
-    If several filters have the most images, the preferred one is chosen
+    The master filter is the filter with the most images. If several filters
+    have the most images, the preferred one is chosen.
     """
     n_images = {}
     for filter_name in filters_with_images(directory):
         images = list((Path(directory) / "00.DATA" / filter_name).glob("*_cal.fits"))
         n_images[filter_name] = len(images)
-
     most = max(n_images.values())
     filters_with_most = [f for f in n_images if n_images[f] == most]
-
     if preferred in filters_with_most:
         master_filter = preferred
     else:
         master_filter = filters_with_most[0]
-    print("images per filter:", n_images)
-    print("master filter:", master_filter)
+    print("Images Per Filter:", n_images)
+    print("The 'Master' filter:", master_filter)
     return master_filter
 
-EDGE_LIMIT = 350   # pixels (03.LOC_TRANS cuts out +-350 pixels around the target)
 
-
+# 03.LOC_TRANS cuts out +-350 pixels around the target
+edge_lim = 350
 def detectors_in_every_filter(target_table):
     """
-    The detectors that have an image with the target on it in every filter,
-    e.g. ['WFI02', 'WFI11'].
+    The detectors that have an image with the target on it in every filter.
     """
     all_filters = set(target_table["filter"])
     detectors = []
@@ -225,13 +189,31 @@ def detectors_in_every_filter(target_table):
 
 def keep_only_detector(directory, detector, target_table):
     """
-    keep only the images of one detector (e.g. "WFI02"), so that every later step uses one PSF and one distortion file (GDC) per filter, as the LFA template expects.
+    Keep only the images of one detector (like "WFI02"), so every later step
+    uses one PSF and one distortion file (GDC) per filter.
+    detector "all" keeps the images of every detector.
     """
     choices = detectors_in_every_filter(target_table)
-
-    # 1. no detector chosen (or one that is not in every filter). Show the choices and stop
+    # "all" keeps every detector (each image then gets the PSF and distortion
+    # file of its own detector). 
+    if detector == "all":
+        for filter_folder in sorted((Path(directory) / "00.DATA").glob("F*")):
+            xym_folder = Path(directory) / "01.XYM" / filter_folder.name
+            stores = [filter_folder / "other_detectors", xym_folder / "other_detectors"]
+            n_back = 0
+            for store in stores:
+                for old_file in list(store.glob("*_cal.*")):
+                    move_file(old_file, store.parent)
+                    n_back = n_back + 1
+            n_kept = len(list(filter_folder.glob("*_cal.fits")))
+            if n_kept > 0:
+                detectors = sorted(set(detector_of(image) for image in filter_folder.glob("*_cal.fits")))
+                print(f"{filter_folder.name}: {n_kept} image(s) kept, on {', '.join(detectors)}"
+                      + (f" ({n_back} file(s) moved back)" if n_back > 0 else ""))
+        return
+    # no detector chosen (or one that is not in every filter). Show the choices and stop
     if detector not in choices:
-        print("Detectors with an image of the target in every filter, and the" + f"distance of the target to the edge of the chip (03.LOC_TRANS needs {EDGE_LIMIT} pixels):")
+        print("Detectors with an image of the target in every filter, and the " + f"distance of the target to the edge of the chip (03.LOC_TRANS needs {edge_lim} pixels):")
         for choice in choices:
             rows = target_table[target_table["detector"] == choice]
             distances = ", ".join(f"{row['filter']} {row['edge']:.0f}" for index, row in rows.iterrows())
@@ -239,8 +221,7 @@ def keep_only_detector(directory, detector, target_table):
         if detector == "" or detector is None:
             raise ValueError('Choose a detector and run this cell again.')
         raise ValueError(f'{detector} does not have an image in every filter')
-
-    # 2. move the files
+    # move the files
     for filter_folder in sorted((Path(directory) / "00.DATA").glob("F*")):
         filter_name = filter_folder.name
         xym_folder = Path(directory) / "01.XYM" / filter_name
@@ -261,7 +242,7 @@ def keep_only_detector(directory, detector, target_table):
         n_kept = len(list(filter_folder.glob("*_cal.fits")))
         if n_kept + n_moved > 0:
             print(f"{filter_name}: {n_kept} image(s) of {detector} kept, "
-                  f"{n_moved} of other detectors moved away/")
+                  f"{n_moved} of other detectors moved away")
 
 
 def move_file(file, destination_folder):
@@ -271,24 +252,24 @@ def move_file(file, destination_folder):
 
 
 def filter_of(image):
-    """The filter of an image, read from its file name, e.g. ..._wfi02_f213_cal.fits -> 'F213'."""
+    """The filter of an image from its file name (..._wfi02_f213_cal.fits gives F213)."""
     return Path(image).name.split("_")[3].upper()
 
 
 def run_rst1pass(directory, library_folder, n_at_once=5):
     """
-    find the stars in every image with rst1pass.
-    Like the HST version (hst1pass in 01.XYM/reduce_wfc3.src), this writes a script, 01.XYM/run_rst1pass.src, with one rst1pass line per image.
-    Images that already have a finished star list are left out of the script  delete the .xympqrds file to run an image again).
+    Find the stars in every image with rst1pass.
+    Like the HST version (hst1pass in 01.XYM/reduce_wfc3.src), this writes a script,
+    01.XYM/run_rst1pass.src, with one rst1pass line per image.
+    Images that already have a finished star list are left out of the script
+    (delete the .xympqrds file to run an image again).
     The log of the whole script is 01.XYM/log_files/run_rst1pass.log.
     """
     xym_folder = Path(directory) / "01.XYM"
     script = write_rst1pass_script(directory, library_folder, n_at_once)
-
     log_folder = xym_folder / "log_files"
     log_folder.mkdir(exist_ok=True)
     log_file = log_folder / "run_rst1pass.log"
-
     print(f"running {script}")
     with open(log_file, "w") as log:
         subprocess.run(["bash", script.name], cwd=xym_folder,
@@ -300,15 +281,15 @@ def run_rst1pass(directory, library_folder, n_at_once=5):
             star_list = xym_folder / filter_name / image.name.replace(".fits", ".xympqrds")
             image_log = xym_folder / filter_name / image.name.replace(".fits", ".log")
             if rst1pass_finished(star_list, image_log):
-                print(f"  {filter_name} {detector_of(image)}: "
+                print(f"  {filter_name} {detector_of(image)} has"
                       f"{count_stars(star_list)} stars in {star_list.name}")
             else:
-                print(f"  PROBLEM with {image.name}: see {image_log}")
+                print(f"  There is a problem with {image.name}. See {image_log}!")
 
 
 def write_rst1pass_script(directory, library_folder, n_at_once=5):
     """
-    Write 01.XYM/run_rst1pass.src 
+    Write 01.XYM/run_rst1pass.src.
     """
     xym_folder = Path(directory) / "01.XYM"
     script = xym_folder / "run_rst1pass.src"
@@ -324,8 +305,7 @@ def write_rst1pass_script(directory, library_folder, n_at_once=5):
             star_list = xym_folder / filter_name / image.name.replace(".fits", ".xympqrds")
             image_log = xym_folder / filter_name / image.name.replace(".fits", ".log")
             if rst1pass_finished(star_list, image_log):
-                continue          # already done
-
+                continue
             rst1pass_line = (f"../rst1pass.e HMIN=3 FMIN=15 "
                              f"PSF={psf_file(library_folder, filter_name, detector)} "
                              f"GDC={gdc_file(library_folder, detector)} "
@@ -339,20 +319,20 @@ def write_rst1pass_script(directory, library_folder, n_at_once=5):
 
     lines.append("wait")
     script.write_text("\n".join(lines) + "\n")
-    print(f"{script}: {n_lines} images to run")
+    #print(f"{script}: {n_lines} images to run")
     return script
 
 
 def rst1pass_finished(star_list, log_file):
-    """True if rst1pass ran to the end, meaning the star list exists and the log
-    has rst1pass's last message ("NLISTs" something something)."""
+    """True if rst1pass ran to the end (the star list exists and the log has
+    the last line rst1pass prints, the one with NLISTs)."""
     if not star_list.exists() or not log_file.exists():
         return False
     return "NLISTs" in log_file.read_text(errors="replace")
 
 
 def count_stars(star_list):
-    """The number of stars in an rst1pass star list"""
+    """The number of stars in an rst1pass star list."""
     n_stars = 0
     with open(star_list, errors="replace") as file:
         for line in file:
@@ -360,40 +340,51 @@ def count_stars(star_list):
                 n_stars = n_stars + 1
     return n_stars
 
-roman_pixel_scale = 0.1094     # arcsec per pixel of a Roman WFI detector (CD matrix of the headers
 
-
+# arcsec per pixel of a Roman WFI detector (from the CD matrix of the headers)
+roman_pixel_scale = 0.1094
 def move_other_pointings_to_trash(directory, ra, dec, master_filter, max_shift_pixels=10):
     """
-    keep only the images taken at (nearly) within max_shift_pixels as the master filter, and move everything else to trash/.
+    Keep only the images taken within max_shift_pixels of the pointing of the
+    master filter, and move everything else to trash/.
     run_all.src matches every filter's star list to the master star list. When
-    a filter was taken at another pointing (e.g. 1322 pixels = 145 arcsec away),
+    a filter was taken at another pointing (1322 pixels away for MOA-2011-BLG-293),
     xym2mat finds a false match, so those filters are left out.
+    Each image is compared with the first image of the master filter on the same
+    detector, so images on different detectors can all be kept. An image on a
+    detector with no master filter image is moved to trash/.
     """
     directory = Path(directory)
     trash = directory / "trash"
-    # 1. where the target is on every image
+    # where the target is on every image
     images = []
     for filter_folder in sorted((directory / "00.DATA").glob("F*")):
         images = images + sorted(filter_folder.glob("*_cal.fits"))
     positions = {}
     for image in images:
         positions[image] = target_pixel_position(image, ra, dec)
-
-    # 2. the reference is the first image of the master filter
+    # the reference of each detector is the first image of the master filter on it
     master_images = [image for image in images if filter_of(image) == master_filter]
-    reference = sorted(master_images, key=lambda image: image.name)[0]
-    x_ref, y_ref = positions[reference]
-    print(f"reference: {reference.name} (target at x {x_ref:.2f}, y {y_ref:.2f})")
+    references = {}
+    for image in sorted(master_images, key=lambda image: image.name):
+        if detector_of(image) not in references:
+            references[detector_of(image)] = image
+    for detector, reference in references.items():
+        x_ref, y_ref = positions[reference]
+        print(f"reference for {detector}: {reference.name} (target at x {x_ref:.2f}, y {y_ref:.2f})")
     print(f"keeping images within {max_shift_pixels} pixels "
-          f"({max_shift_pixels * roman_pixel_scale:.2f} arcsec)")
+          f"({max_shift_pixels * roman_pixel_scale:.2f} arcsec) of the reference of their detector")
 
-    # 3. which images are kept
+    # which images are kept
     kept_filters = []
     images_to_move = []
     for image in images:
         x, y = positions[image]
-        shift_pixels = np.hypot(x - x_ref, y - y_ref)
+        if detector_of(image) in references:
+            x_ref, y_ref = positions[references[detector_of(image)]]
+            shift_pixels = np.hypot(x - x_ref, y - y_ref)
+        else:
+            shift_pixels = np.inf      # no master-filter image on this detector
         if shift_pixels <= max_shift_pixels:
             decision = "kept"
             if filter_of(image) not in kept_filters:
@@ -412,15 +403,12 @@ def move_other_pointings_to_trash(directory, ra, dec, master_filter, max_shift_p
             xym_folder = directory / "01.XYM" / filter_name
             for star_file in xym_folder.glob(image.name.replace(".fits", ".*")):
                 move_file(star_file, trash / "01.XYM" / filter_name)
-
     moved_filters = sorted(set(filter_of(image) for image in images_to_move) - set(kept_filters))
     for filter_name in moved_filters:
         for step_folder in ["00.DATA", "01.XYM"]:
             folder = directory / step_folder / filter_name
             if folder.exists():
                 move_folder(folder, trash / step_folder / filter_name)
-        print(f"{filter_name}: moved to trash/ (00.DATA/{filter_name} and 01.XYM/{filter_name})")
-
     print(f"filters for the rest of the analysis: {', '.join(sorted(kept_filters))}")
 
 
@@ -444,23 +432,21 @@ def move_folder(folder, destination):
 # MATCHUP. Match the stars of all images and stack them.
 # Jay Anderson's ASDF reader, which run_img2sam.src needs to compile img2sam_roman
 asdf_tools = Path(__file__).parent / "fortran_compile" / "rst1pass" / "02.ASDF_TOOLS"
-
-
 def make_xym_programs_runnable(folder):
     """
-    Make xym2mat and xym2bar in one 01.XYM/<F>/ folder run on this computer.
-
-    They come already compiled with the LFA template. A compiled Fortran
-    program needs the gfortran libraries (libgfortran, libquadmath, ...) and
-    remembers where they were on the computer it was compiled on. Any library
-    that is not there on this computer is pointed at the same library in the
-    lib folder of this Python environment, where conda keeps the gfortran libraries.
+    Make xym2mat and xym2bar in one folder run on this computer.
+    They come compiled with the LFA template, and look for the gfortran
+    libraries where they were on the computer they were compiled on. A library
+    that is not there is pointed at the one in the lib folder of this Python
+    environment (where conda keeps the gfortran libraries).
     """
     this_computers_libraries = Path(sys.prefix) / "lib"
 
     for program in [folder / "xym2mat", folder / "xym2bar"]:
-        # otool -L lists the libraries a program needs, one per line
-        # (the first line is the program's own name)
+        # 03.LOC_TRANS/<F>/ has xym2mat but no xym2bar
+        if not program.exists():
+            continue
+        # otool -L lists the libraries a program needs (the first line is the program)
         otool_output = subprocess.run(["otool", "-L", program],
                                       capture_output=True, text=True).stdout
         needed_libraries = [line.split()[0] for line in otool_output.splitlines()[1:]]
@@ -476,56 +462,43 @@ def make_xym_programs_runnable(folder):
                 changes = changes + ["-change", library, str(replacement)]
             else:
                 print(f"{folder.name}/{program.name} needs {Path(library).name}, which is "
-                      f"not in {this_computers_libraries}: install gfortran with conda")
-
+                      f"not in {this_computers_libraries}. So, install gfortran with conda")
         if len(changes) > 0:
             subprocess.run(["install_name_tool"] + changes + [str(program)], capture_output=True)
             subprocess.run(["codesign", "--force", "--sign", "-", program], capture_output=True)
-            print(f"{folder.name}/{program.name}: now uses the gfortran libraries "
+            print(f"{folder.name}/{program.name} is now using the gfortran libraries "
                   f"in {this_computers_libraries}")
 
 
 def clean_star_list(star_list):
     """
-    Clean an rst1pass star list so that xym2mat and matchup_radec.py can read it.
-
-    rst1pass writes a header line that starts with "# DATESTR", with raw bytes in it
-    (bytes that are not letters, numbers or punctuation). This causes two problems.
-    1. Sometimes one of those bytes is a line break, and the rest of the bytes
-       end up on a line of their own, without a "#" in front. xym2mat then
-       reads that line as a star and stops ("Bad real number").
-       -> Every line that is not a header line ("#"), an empty line or a star
-          (starts with a number) is removed.
-    2. matchup_radec.py reads the file as text and stops at the raw bytes
-       ("UnicodeDecodeError").
-       -> In the header lines, only the normal text characters are kept.
+    Clean an rst1pass star list so xym2mat and matchup_radec.py can read it.
+    rst1pass writes a header line "# DATESTR" with raw bytes in it.
+    Sometimes one of them is a line break, and xym2mat reads the rest of the
+    line as a star and stops ("Bad real number"). So every line that is not a
+    header line, an empty line or a star is removed.
+    matchup_radec.py stops at the raw bytes ("UnicodeDecodeError"), so only
+    the normal text characters of the header lines are kept.
     """
     # read the file as bytes, because the broken lines are not text
     with open(star_list, "rb") as file:
         lines = file.readlines()
-
     clean_lines = []
     for line in lines:
         first_word = line.split()[0] if line.strip() else b""
-
         if line.startswith(b"#"):
             # keep only normal text characters (codes 32 to 126), then the line break
             text_only = bytes([byte for byte in line if 32 <= byte <= 126])
             clean_lines.append(text_only + b"\n")
         elif first_word == b"" or is_number(first_word):
             clean_lines.append(line)
-        # anything else is a broken line, and is left out
-
     if clean_lines != lines:
         with open(star_list, "wb") as file:
             file.writelines(clean_lines)
         n_removed = len(lines) - len(clean_lines)
-        print(f"{star_list.parent.name}/{star_list.name}: cleaned "
-              f"({n_removed} broken line(s) removed)")
-
 
 def is_number(word):
-    """True if word (bytes) is a number, e.g. b'37.9268' or b'-5.999'."""
+    """True if word (bytes) is a number."""
     try:
         float(word)
         return True
@@ -535,50 +508,31 @@ def is_number(word):
 
 def make_matchup_files(directory, master_filter, n_at_once=5):
     """
-    MATCHUP (01.commands step 2). Match the stars of all images of each filter and stack the images, with run_all.src of the LFA template, in 01.XYM/<F>/.
-
-    1. the master filter first. Its star list MATCHUP.<master>.XYM.02 is the
-       reference for every other filter.
-    2. every other filter. Copy MATCHUP.<master>.XYM.02 in, then run run_all.src.
-       n_at_once filters run at the same time (on different processors).
-    run_all.src keeps the stars found in at least 80% of the images of a filter.
-    It writes, in 01.XYM/<F>/,
-        MATCHUP.<F>.XYM.02   the star list (positions in the master frame)
-        outputq.fits the stack of the images
-        run_all.log everything run_all.src printed
+    MATCHUP (01.commands step 2). Match the stars of all images of each filter
+    and stack the images, with run_all.src of the LFA template, in 01.XYM/<F>/.
+    The master filter runs first, because its star list MATCHUP.<master>.XYM.02
+    is the reference for every other filter. The other filters then run
+    n_at_once at a time. run_all.src keeps the stars found in at least 80% of
+    the images of a filter, and writes MATCHUP.<F>.XYM.02 (the star list, in the
+    master frame), outputq.fits (the stack) and run_all.log.
     """
     xym_folder = Path(directory) / "01.XYM"
     master_list = xym_folder / master_filter / f"MATCHUP.{master_filter}.XYM.02"
-
-    # 0. xym2mat and xym2bar of the template were compiled on another Mac.
-    #    point them at this Mac's gfortran library first
     for filter_name in filters_with_images(directory):
         make_xym_programs_runnable(xym_folder / filter_name)
-
-    #    and clean the header lines of the rst1pass star lists
+    # clean the header lines of the rst1pass star lists
     for star_list in sorted(xym_folder.glob("F*/*.xympqrds")):
         clean_star_list(star_list)
-
-    # 1. the master filter (alone, because the other filters need its star list)
-    print(f"{master_filter} (master filter): run_all.src ...")
     ok, report = run_all_src(xym_folder / master_filter)
-    print(report)
     if not ok:
         return
-
-    # 2. every other filter. Copy the master star list in ...
     other_folders = []
     for filter_name in filters_with_images(directory):
         if filter_name == master_filter:
             continue
         shutil.copy2(master_list, xym_folder / filter_name / master_list.name)
         other_folders.append(xym_folder / filter_name)
-
-    # ... then run run_all.src in n_at_once of the folders at the same time.
-    # pool.map runs run_all_src on every folder, n_at_once at a time, and gives
-    # back the results in the same order as other_folders.
     names = [folder.name for folder in other_folders]
-    print(f"\n{', '.join(names)}: run_all.src, {n_at_once} at a time ...")
     with ThreadPoolExecutor(max_workers=n_at_once) as pool:
         for ok, report in pool.map(run_all_src, other_folders):
             print(report)
@@ -586,16 +540,12 @@ def make_matchup_files(directory, master_filter, n_at_once=5):
 
 def name_the_stack(folder):
     """
-    Give the stack outputq.fits of one 01.XYM/<F>/ folder a second name that
-    says what it is, outputq_<F>_<detector>.fits, e.g. outputq_F213_WFI02.fits.
-
-    It is a "hard link", the same file under two names, so it takes no extra
-    disk space. 02.CMD still finds it as outputq.fits.
-    Returns the path of the new name.
+    Give the stack outputq.fits of one 01.XYM/<F>/ folder a second name,
+    outputq_<F>_<detector>.fits. It is a hard link (the same file under two
+    names), so it takes no extra space. Returns the path of the new name.
     """
     detectors = sorted(set(detector_of(star_list) for star_list in folder.glob("*.xympqrds")))
     named_stack = folder / f"outputq_{folder.name}_{'_'.join(detectors)}.fits"
-
     # remove the old names (from an earlier run), then link the new one
     for old_name in folder.glob(f"outputq_{folder.name}_*.fits"):
         old_name.unlink()
@@ -606,47 +556,39 @@ def name_the_stack(folder):
 def run_all_src(folder):
     """
     Run run_all.src in one 01.XYM/<F>/ folder.
-    Returns (ok, report). ok is True if it worked, and report is the text to print
-    (the lines run_all.src prints about itself, and the number of stars in the
-    MATCHUP file).
+    Returns (ok, report), ok is True if it worked and report is the text to print.
     """
     filter_name = folder.name
-
-    # run_all.src is written for zsh. It also needs to know where Jay's ASDF
-    # reader is (ASDFTOOLS)
+    # run_all.src needs to know where Jay's ASDF reader is
     settings = dict(os.environ)
     settings["ASDFTOOLS"] = str(asdf_tools)
-    # rst1pass writes a header line with raw bytes in it (# DATESTR).
-    # LC_ALL=C makes awk in run_all.src read the star lists byte by byte
-    # instead of stopping at that line
     settings["LC_ALL"] = "C"
-
     log_file = folder / "run_all.log"
+    
     with open(log_file, "w") as log:
-        result = subprocess.run(["zsh", "-c", "source run_all.src"], cwd=folder,
-                                env=settings, stdout=log, stderr=subprocess.STDOUT)
-
-    # the lines run_all.src prints about itself
+        result = subprocess.run(["zsh", "-c", "source run_all.src"], 
+                                cwd=folder,
+                                env=settings, stdout=log, 
+                                stderr=subprocess.STDOUT)
     report = [f"\n{filter_name}:"]
+    
     for line in log_file.read_text(errors="replace").splitlines():
         if line.startswith("run_all.src") or line.startswith("matchup_radec.py"):
             report.append("  " + line)
 
     matchup_file = folder / f"MATCHUP.{filter_name}.XYM.02"
+    
     if result.returncode != 0 or not matchup_file.exists():
-        report.append(f"  PROBLEM: see {log_file} and the other .log files in {folder}")
+        report.append(f"  THere is a problem. See {log_file} and the other .log files in {folder}")
         return False, "\n".join(report)
-
+        
     report.append(f"  {matchup_file.name}: {count_stars(matchup_file)} stars")
-
-    # the stack is the last step of run_all.src. It does not stop with an error
-    # when the stack fails, so check for the file
     stack_file = folder / "outputq.fits"
     if stack_file.exists() and stack_file.stat().st_mtime >= matchup_file.stat().st_mtime:
         named_stack = name_the_stack(folder)
-        report.append(f"  {named_stack.name} (= outputq.fits): the stack of the images")
+        report.append(f"  {named_stack.name} (= outputq.fits), which is the stack of the images")
     else:
-        report.append(f"  PROBLEM: no new outputq.fits; see {folder / 'run_img2sam.log'}")
+        report.append(f"There is no new outputq.fits. See {folder / 'run_img2sam.log'}")
     return True, "\n".join(report)
 
 
@@ -657,10 +599,10 @@ def matchup_file(folder, filter_name):
 
 
 def filters_in_cmd_folder(directory):
-    """The filters with a MATCHUP file in 02.CMD/, e.g. ['F062', 'F184', 'F213']."""
+    """The filters with a MATCHUP file in 02.CMD/."""
     filters = []
     for path in sorted((Path(directory) / "02.CMD").glob("MATCHUP.F*.XYM.02")):
-        filters.append(path.name.split(".")[1])        # MATCHUP.F213.XYM.02 -> F213
+        filters.append(path.name.split(".")[1])
     return filters
 
 
@@ -672,6 +614,7 @@ def copy_matchup_files(directory):
     Copying again replaces the copies (and their target line).
     """
     cmd_folder = Path(directory) / "02.CMD"
+    cmd_folder.mkdir(exist_ok=True)
     for filter_name in filters_with_images(directory):
         source = matchup_file(Path(directory) / "01.XYM" / filter_name, filter_name)
         if not source.exists():
@@ -684,9 +627,8 @@ def copy_matchup_files(directory):
 
 def read_matchup(path):
     """
-    Read a MATCHUP file as text.
-    Returns (header_lines, star_lines), the lines that start with "#", and
-    the star lines, both exactly as they are in the file.
+    Read a MATCHUP file as text. Returns (header_lines, star_lines), exactly as
+    they are in the file.
     """
     header_lines = []
     star_lines = []
@@ -701,8 +643,8 @@ def read_matchup(path):
 
 def star_table(star_lines):
     """
-    The columns we need from the star lines of a MATCHUP file, as a table,
-    x, y, mag, n_id, ra, dec, and is_target (True on the line marked #target).
+    The columns we need from the star lines of a MATCHUP file, as a table
+    (x, y, mag, n_id, ra, dec, and is_target for the line marked #target).
     """
     x, y, mag, n_id, ra, dec, is_target = [], [], [], [], [], [], []
     for line in star_lines:
@@ -720,10 +662,10 @@ def star_table(star_lines):
 
 def read_all_filters(directory, master_filter):
     """
-    Read every MATCHUP file of 02.CMD/ into one table, one row per star, in
-    the order of the files (row 0 = the first star line), with x, y, n_id, ra, dec
-    and is_target of the master filter, and mag_<F> for every filter.
-    Stops if a file does not have the same stars in the same order.
+    Read every MATCHUP file of 02.CMD/ into one table, one row per star in the
+    order of the files, with x, y, n_id, ra, dec and is_target of the master
+    filter and mag_<F> of every filter. Stops if the files do not have the same
+    stars in the same order.
     """
     cmd_folder = Path(directory) / "02.CMD"
     header_lines, star_lines = read_matchup(matchup_file(cmd_folder, master_filter))
@@ -749,11 +691,10 @@ def read_all_filters(directory, master_filter):
 def find_target_line(directory, master_filter, x=None, y=None, ra=None, dec=None,
                      max_distance=5):
     """
-    the stars of the MATCHUP files near a position, to
-    find the target's line. Give either (x, y) or (ra, dec) and then the 
-    max_distance in pixels. Returns a table of those stars, nearest first, with the columns line (the star line,
-    1 = first), n_id, x, y, ra, dec, distance (pixels) and the magnitude in
-    every filter (0 = not measured).
+    The stars of the MATCHUP files within max_distance pixels of a position,
+    to find the target's line. Give either (x, y) or (ra, dec). Returns a table
+    of those stars, nearest first, with their line number, n_id, x, y, ra, dec,
+    distance (pixels) and magnitude in every filter (0 = not measured).
     """
     stars = read_all_filters(directory, master_filter)
     stars.insert(0, "line", np.arange(1, len(stars) + 1))
@@ -775,10 +716,9 @@ def find_target_line(directory, master_filter, x=None, y=None, ra=None, dec=None
 
 def put_target_first(directory, master_filter, n_id):
     """
-    02.commands step 1. Move the target's line (the star named n_id, e.g.
-    "N123456", column 12) to the first star line of EVERY MATCHUP file in
-    02.CMD/, so the rows still line up in all of them, and add "#target"
-    at the end of the master filter's line.
+    Move the target's line (the star named n_id, column 12)
+    to the first star line of every MATCHUP file in 02.CMD/, so the rows still
+    line up, and add "#target" at the end of the master filter's line.
     """
     cmd_folder = Path(directory) / "02.CMD"
     for filter_name in filters_in_cmd_folder(directory):
@@ -803,15 +743,532 @@ def put_target_first(directory, master_filter, n_id):
         print(f"02.CMD/{path.name}: {n_id} (was line {found[0] + 1}) is now the first star")
 
 
-# non-binary flag colours (as nb() in github.com/cgallinger/pride_palettes),
+# non-binary flag colours (as nb() in github.com/cgallinger/pride_palettes)
 nb_cmap = LinearSegmentedColormap.from_list("nb", ["#000000", "#9C59D1", "#BFBFBF", "#FFF430"])
 def draw_radius(ax, x0, y0, radius):
     ax.add_patch(plt.Circle((x0, y0), radius, color="hotpink", fill=False, lw=2, zorder=4))
 def filters_master_first(directory, master_filter):
-    """The filters of 02.CMD/, the master first, then the others from blue to
-    red, e.g. ['F213', 'F062', 'F184']."""
+    """The filters of 02.CMD/, the master first, then the others from blue to red."""
     others = [f for f in filters_in_cmd_folder(directory) if f != master_filter]
     return [master_filter] + sorted(others, key=lambda f: int(f[1:]))
+
+# 03.LOC_TRANS and 04.EXTRACT_PSF. Build the PSF of every filter.
+loc_trans_scripts = ["make_IN_files.src", "run_xym2mat.src",
+                     "run_img2extract_roman_psflist_simst.src",
+                     "run_img2extract_roman_psflist_Cal.src",
+                     "img2extract_roman_psflist.F", "xym2mat"]
+extract_psf_scripts = ["run_uvp2psf_simst_1.src", "run_uvp2psf_simst_2.src",
+                       "subtract_neighbors.py", "uvp2psf_roman.F", "library_psfs.py"]
+
+def make_filter_folder(step_folder, filter_name, scripts):
+    """
+    Make the folder step_folder/<F>/ of one filter, with the template scripts in it.
+    The scripts come from scripts/<step>/ of the template. A script that is
+    already in the folder is kept as it is.
+    Returns the folder.
+    """
+    step_folder = Path(step_folder)
+    script_folder = step_folder.parent / "scripts" / step_folder.name
+    folder = step_folder / filter_name
+    folder.mkdir(parents=True, exist_ok=True)
+    for script in scripts:
+        if (folder / script).exists():
+            continue
+        source = script_folder / script
+        if not source.exists():
+            raise FileNotFoundError(f"no {source} (copy scripts/ from LFA_TEMPLATE_noData)")
+        shutil.copy2(source, folder / script)
+    return folder
+
+
+def set_line(script, start, new_line):
+    """
+    Replace the line of a script that starts with start by new_line.
+    The template scripts have F146 written in them as the master filter
+    (MASTERLIST=../../02.CMD/MATCHUP.F146.XYM.02 in make_IN_files.src).
+    """
+    lines = Path(script).read_text().splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if line.startswith(start):
+            lines[i] = new_line + "\n"
+    Path(script).write_text("".join(lines))
+
+
+def run_script(folder, command, log_name):
+    """
+    Run one template script (or command) in folder with zsh, as in the .commands
+    files. What it prints goes to folder/log_name and is printed here too.
+    Returns True if it worked.
+    """
+    settings = dict(os.environ)
+    settings["LC_ALL"] = "C"
+    log_file = Path(folder) / log_name
+    with open(log_file, "w") as log:
+        result = subprocess.run(["zsh", "-c", command], cwd=folder, env=settings,
+                                stdout=log, stderr=subprocess.STDOUT)
+    output = log_file.read_text(errors="replace")
+    # run_xym2mat.src does not stop with an error, it prints PROBLEM
+    return result.returncode == 0 and "PROBLEM" not in output
+
+
+def count_psf_stars(directory):
+    """The number of star lines in 02.CMD/NEARBY_SIM_STARS.XYIVB_targ (the target is the first)."""
+    return count_stars(Path(directory) / "02.CMD" / "NEARBY_SIM_STARS.XYIVB_targ")
+
+
+def write_good_psf_list(folder, good_psf, iteration):
+    """
+    Write IN.good_psf_list.<iteration> in an 04.EXTRACT_PSF/<F>/ folder, one line per
+    PSF star (star number, then 1 = use it for the PSF or 0 = do not use it).
+    """
+    with open(Path(folder) / f"IN.good_psf_list.{iteration}", "w") as file:
+        for i in range(1, len(good_psf) + 1):
+            file.write(f"{i:2d}   {good_psf[i - 1]}\n")
+
+
+def loc_trans(directory, master_filter):
+    """
+    0. copy in the three star lists of 02.CMD/ and the star lists (*.xympqrds) of 01.XYM/<F>/
+    1. make_IN_files.src writes IN.xym2mat and IN.img2sam_roman
+    2. run_xym2mat.src matches every image to the reference stars (MAT.nnn)
+    3. run_img2extract_roman_psflist_simst.src cuts out the pixels around the PSF stars
+    4. run_img2extract_roman_psflist_Cal.src cuts out the pixels around the calibration stars
+    A filter stops at the first step that does not work. The others still run.
+    """
+    
+    directory = Path(directory)
+    
+    steps = [("source make_IN_files.src", "make_IN_files.log"),
+             ("source run_xym2mat.src", "run_xym2mat_src.log"),
+             ("source run_img2extract_roman_psflist_simst.src", "run_img2extract_simst_src.log"),
+             ("source run_img2extract_roman_psflist_Cal.src", "run_img2extract_Cal_src.log")]
+    for filter_name in filters_master_first(directory, master_filter):
+        folder = make_filter_folder(directory / "03.LOC_TRANS", filter_name, loc_trans_scripts)
+        make_xym_programs_runnable(folder)
+        # copy in the star lists
+        for star_list in sorted((directory / "02.CMD").glob("*.XYIVB_targ")):
+            shutil.copy2(star_list, folder / star_list.name)
+        for old_star_list in folder.glob("*.xympqrds"):
+            old_star_list.unlink()
+        for star_list in sorted((directory / "01.XYM" / filter_name).glob("*.xympqrds")):
+            shutil.copy2(star_list, folder / star_list.name)
+        for command, log_name in steps:
+            if not run_script(folder, command, log_name):
+                print(f"  There was a problem with this step. See {folder / log_name}")
+                break
+
+def extract_psf_1(directory, master_filter, subtract_neighbors=True):
+    """
+    0. copy in the pixels of 03.LOC_TRANS/<F>/ and the three star lists
+    2. subtract_neighbors.py takes the light of the neighboring stars out of the pixels
+        (subtract_neighbors=False skips it, and the PSF is made from the pixels as they are)
+    2. IN.good_psf_list.1, the target = 0, every other star = 1
+    3. run_uvp2psf_simst_1.src writes psfout_simst1.fits (the PSF),
+       show_psf_simst1.fits and show_str_simst1.fits (the residual panels of Step 3)
+    """
+    directory = Path(directory)
+    n_stars = count_psf_stars(directory)
+    for filter_name in filters_master_first(directory, master_filter):
+        folder = make_filter_folder(directory / "04.EXTRACT_PSF", filter_name, extract_psf_scripts)
+        set_line(folder / "subtract_neighbors.py", "MASTER = ", f'MASTER = "{master_filter}"')
+        # copy in the pixels and the star lists
+        loc_trans_folder = directory / "03.LOC_TRANS" / filter_name
+        pixel_files = [loc_trans_folder / "img2extract_roman_psflist_simst.uvp.gz",
+                       loc_trans_folder / "img2extract_roman_psflist_Cal.uvp.gz"]
+        missing = [file.name for file in pixel_files if not file.exists()]
+        if len(missing) > 0:
+            print(f"  No {', '.join(missing)} in 03.LOC_TRANS/{filter_name}/ (run Step 1 again)")
+            continue
+        for file in pixel_files + sorted(loc_trans_folder.glob("*.XYIVB_targ")):
+            shutil.copy2(file, folder / file.name)
+       
+        # the library PSF of the detector of every image (IN.library_psf).
+        if not run_script(folder, f"'{sys.executable}' library_psfs.py", "library_psfs.log"):
+            print(f"See {folder / 'library_psfs.log'}")
+            continue
+
+        # take out the light of the neighbours
+        neighbor_file = folder / "img2extract_roman_psflist_simst_nbsub.uvp.gz"
+        if subtract_neighbors:
+            if not run_script(folder, f"'{sys.executable}' subtract_neighbors.py",
+                              "subtract_neighbors.log"):
+                print(f"See {folder / 'subtract_neighbors.log'}")
+                continue
+        elif neighbor_file.exists():
+            neighbor_file.unlink()
+            
+        # the first PSF, from every PSF star (the target is star 0)
+        good_psf = [0] + [1] * (n_stars - 1)
+        write_good_psf_list(folder, good_psf, 1)
+        if not run_script(folder, "source run_uvp2psf_simst_1.src", "run_uvp2psf_simst_1_src.log"):
+            print(f"See {folder / 'run_uvp2psf_simst_1.log'}")
+
+
+def extract_psf_2(good_psf, directory):
+    """
+    good_psf has one list per filter, like {"F213": [0, 1, 0, 1, 1]}, with
+    1 = use the star and 0 = do not, in the order of NEARBY_SIM_STARS.XYIVB_targ.
+    Writes IN.good_psf_list.2 and runs run_uvp2psf_simst_2.src, which writes
+    psfout_simst2.fits (the PSF used in 06.FIT).
+    """
+    directory = Path(directory)
+    n_stars = count_psf_stars(directory)
+    for filter_name, good in good_psf.items():
+        folder = directory / "04.EXTRACT_PSF" / filter_name
+        if len(good) != n_stars:
+            print(f"  There is a problem. {len(good)} values for {n_stars} PSF stars "
+                  f"(02.CMD/NEARBY_SIM_STARS.XYIVB_targ)")
+            continue
+        if good[0] == 1:
+            print("  WARNING: panel 0 (the target) is used for the PSF")
+        write_good_psf_list(folder, [int(value) for value in good], 2)
+        if not run_script(folder, "source run_uvp2psf_simst_2.src", "run_uvp2psf_simst_2_src.log"):
+            print(f"  PROBLEM in {filter_name} .See {folder / 'run_uvp2psf_simst_2.log'}")
+
+
+def show_psf_stars(directory, filter_name, iteration, cmap=None, percent=90):
+    """
+    Show 04.EXTRACT_PSF/<F>/show_str_simst<iteration>.fits 
+    Also prints the table of uvp2psf_roman, one line per panel.
+    cmap is the colour map (nb_cmap by default) and percent the percentile
+    interval of the colour scale.
+    """
+    if cmap is None:
+        cmap = nb_cmap
+    folder = Path(directory) / "04.EXTRACT_PSF" / filter_name
+    fits_file = folder / f"show_str_simst{iteration}.fits"
+    if not fits_file.exists():
+        return
+    # uvp2psf_roman writes empty header keywords, which astropy warns about
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        data = fits.getdata(fits_file)
+    low, high = PercentileInterval(percent).get_limits(data)
+    n_panels = data.shape[1] // 100
+    n_rows = data.shape[0] // 100
+    row_names = ["star - PSF", "star", "PSF"] + [f"image {i} - PSF" for i in range(1, n_rows - 2)]
+
+    fig, ax = plt.subplots(figsize=(max(8, 1.6 * n_panels), 1.6 * n_rows + 1.5))
+    image = ax.imshow(data, origin="lower", cmap=cmap, vmin=low, vmax=high)
+    ax.set_xticks([100 * i + 50 for i in range(n_panels)])
+    ax.set_xticklabels([str(i) for i in range(n_panels)])
+    ax.set_yticks([100 * j + 50 for j in range(n_rows)])
+    ax.set_yticklabels(row_names)
+    ax.set_xlabel("panel")
+    ax.set_title(f"{filter_name}, PSF stars, pass {iteration} ({fits_file.name})")
+    fig.colorbar(image, ax=ax, label=f"fraction of the star's light ({percent}% interval)",
+                 shrink=0.8)
+    plt.show()
+
+    # the table of uvp2psf_roman (NST = panel + 1)
+    log_file = folder / f"run_uvp2psf_simst_{iteration}.log"
+    print("panel     dx      dy   fit-error  Npix  used for the PSF")
+    for line in log_file.read_text(errors="replace").splitlines():
+        if line.startswith("SHOW_STR:"):
+            nst, dx, dy, error, n_pixels, used = line.split()[1:7]
+            used = "yes" if used == "T" else "no"
+            print(f"{int(nst) - 1:5d} {dx:>7} {dy:>7} {error:>10} {n_pixels:>5}  {used}")
+
+
+def show_psf(directory, filter_name, iteration=2, cmap=None, percent=99):
+    """
+    Show the PSF 04.EXTRACT_PSF/<F>/psfout_simst<iteration>.fits (4 times finer
+    than the image pixels). cmap and percent as in show_psf_stars.
+    """
+    if cmap is None:
+        cmap = nb_cmap
+    fits_file = Path(directory) / "04.EXTRACT_PSF" / filter_name / f"psfout_simst{iteration}.fits"
+    if not fits_file.exists():
+        print(f"{filter_name}: no {fits_file.name}")
+        return
+    # uvp2psf_roman writes empty header keywords, which astropy warns about
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        data = fits.getdata(fits_file)
+    low, high = PercentileInterval(percent).get_limits(data)
+
+    fig, ax = plt.subplots(figsize=(7, 6))
+    image = ax.imshow(data, origin="lower", cmap=cmap, vmin=low, vmax=high)
+    ax.set_title(f"{filter_name}, PSF ({fits_file.name})")
+    fig.colorbar(image, ax=ax, label=f"fraction of the star's light ({percent}% interval)")
+    plt.show()
+
+
+# 06.FIT. Fit the target's pixels with the PSF (1, 2 or 3 stars), by MCMC.
+fit_scripts = ["run_uvp2tri_NOscon_fs_asym_mcmc.src", "run_mcmc_expand_average.src",
+               "uvp2tri_roman.F", "mcmc_expand_average.F"]
+def make_fit_folder(directory, filter_name, fit_folder):
+    """
+    Make the folder 06.FIT/<F>/<fit_folder>/ with the scripts of scripts/06.FIT/
+    in it (the same scripts for 1, 2 and 3 stars). A script that is already in
+    the folder is kept as it is.
+    Returns the folder.
+    """
+    fit_folder_path = Path(directory) / "06.FIT" / filter_name / fit_folder
+    fit_folder_path.mkdir(parents=True, exist_ok=True)
+    for script in fit_scripts:
+        if (fit_folder_path / script).exists():
+            continue
+        source = Path(directory) / "scripts" / "06.FIT" / script
+        if not source.exists():
+            raise FileNotFoundError(f"no {source} (copy scripts/ from LFA_TEMPLATE_noData)")
+        shutil.copy2(source, fit_folder_path / script)
+        print(f"06.FIT/{filter_name}/{fit_folder}/{script}: copied from scripts/06.FIT/")
+    return fit_folder_path
+
+
+def fit_dataprep(directory, filter_name, fit_folder, positions, fluxes, steps,
+                 nmcmc, box, chi2cut):
+    """
+    Copy in the PSF (04.EXTRACT_PSF/<F>/psfout_simst2.fits) and write IN.uvp2tri_NOscon_fs_asym_mcmc,
+    the input file of the fit.
+        positions   x1 y1 x2 y2 x3 y3, starting positions (pixels from the target)
+        fluxes      f1 f2, starting flux fractions (star 3 gets 1 - f1 - f2)
+        steps       dr1 dr2 dr3 df1 df2, the MCMC step sizes
+        nmcmc       the number of MCMC steps
+        box         the fit uses the pixels within box pixels of the target in x and y
+        chi2cut     pixels with a chi2 above this are removed
+    """
+    folder = make_fit_folder(directory, filter_name, fit_folder)
+    psf = Path(directory) / "04.EXTRACT_PSF" / filter_name / "psfout_simst2.fits"
+    if not psf.exists():
+        print(f"There is no PSF yet.")
+        return
+    shutil.copy2(psf, folder / psf.name)
+
+    for old_file in list(folder.glob("libpsf_*.fits")) + [folder / "IN.library_psf"]:
+        old_file.unlink(missing_ok=True)
+    for library_file in list(psf.parent.glob("libpsf_*.fits")) + [psf.parent / "IN.library_psf"]:
+        if library_file.exists():
+            shutil.copy2(library_file, folder / library_file.name)
+    lines = ["psfout_simst2.fits",
+             "simst",
+             filter_name,
+             "0.0  99999.  0.0  99999.",
+             " ".join(str(value) for value in list(positions) + list(fluxes)),
+             " ".join(str(value) for value in steps),
+             "1.0",
+             str(int(nmcmc)),
+             f"{-box} {box} {-box} {box} {chi2cut}"]
+    with open(folder / "IN.uvp2tri_NOscon_fs_asym_mcmc", "w") as file:
+        for line in lines:
+            file.write(line + "\n")
+
+
+def fit_dataprep_onestar(directory, filter_name, x1=0.0, y1=0.0, step1=0.01,
+                         nmcmc=150000, box=3.5, chi2cut=45):
+    """
+    The input file of the 1-star fit, 06.FIT/<F>/1star-fit/. One star at (x1, y1)
+    pixels from the target. step1 is the MCMC step of its position. Aim for an
+    acceptance rate of 0.2 to 0.5 (a larger step gives a smaller rate).
+    """
+    fit_dataprep(directory, filter_name, "1star-fit",
+                 positions=[x1, y1, 0.0, 0.0, 0.0, 0.0], fluxes=[1.0, 0.0],
+                 steps=[step1, 0.0, 0.0, 0.0, 0.0],
+                 nmcmc=nmcmc, box=box, chi2cut=chi2cut)
+
+
+def fit_dataprep_twostar(directory, filter_name, x1=-0.5, y1=0.25, x2=0.5, y2=-0.17,
+                         f1=0.55, f2=0.45, step1=0.01, step2=0.01,
+                         flux_step1=0.01, flux_step2=0.01,
+                         nmcmc=150000, box=3.5, chi2cut=45):
+    """
+    The input file of the 2-star fit, 06.FIT/<F>/2star-fit/. Two stars at (x1, y1)
+    and (x2, y2) pixels from the target, with flux fractions f1 and f2
+    (f1 + f2 = 1). The defaults are the example of the template, from an earlier target.
+    """
+    fit_dataprep(directory, filter_name, "2star-fit",
+                 positions=[x1, y1, x2, y2, 0.0, 0.0], fluxes=[f1, f2],
+                 steps=[step1, step2, 0.0, flux_step1, flux_step2],
+                 nmcmc=nmcmc, box=box, chi2cut=chi2cut)
+
+
+def fit_dataprep_threestar(directory, filter_name, x1=-0.5, y1=0.01, x2=0.4, y2=-0.01,
+                           x3=-0.001, y3=0.004, f1=0.2, f2=0.4,
+                           step1=0.01, step2=0.01, step3=0.01,
+                           flux_step1=0.01, flux_step2=0.01,
+                           nmcmc=150000, box=3.5, chi2cut=45):
+    """
+    The input file of the 3-star fit, 06.FIT/<F>/3star-fit/. Three stars at
+    (x1, y1), (x2, y2), (x3, y3) pixels from the target, with flux fractions f1,
+    f2 and 1 - f1 - f2. The default values are the examples of the HST notebook.
+    """
+    fit_dataprep(directory, filter_name, "3star-fit",
+                 positions=[x1, y1, x2, y2, x3, y3], fluxes=[f1, f2],
+                 steps=[step1, step2, step3, flux_step1, flux_step2],
+                 nmcmc=nmcmc, box=box, chi2cut=chi2cut)
+
+
+def run_fit(directory, filter_name, fit_folder):
+    """
+    2. run_uvp2tri_NOscon_fs_asym_mcmc.src fits the target's pixels by MCMC
+    3. run_mcmc_expand_average.src writes expanded_mcmc.txt and the mean of each
+       value in the last MCMC run, after its first 50000 steps (the burn-in)
+    4. plot_corners.py makes the corner plot, expanded_mcmc_corner.pdf/.png
+    5. plot_position_contours.py makes <F>_position_contours.pdf/.png
+    Returns the acceptance rate as text.
+    """
+    folder = Path(directory) / "06.FIT" / filter_name / fit_folder
+    print(f"\n06.FIT/{filter_name}/{fit_folder}")
+    if not (folder / "IN.uvp2tri_NOscon_fs_asym_mcmc").exists():
+        print(f"Run the fit_dataprep cell first)")
+        return 
+        
+    if not run_script(folder, "source run_uvp2tri_NOscon_fs_asym_mcmc.src",
+                      "run_uvp2tri_NOscon_fs_asym_mcmc_src.log"):
+        print(f"See " f"{folder / 'run_uvp2tri_NOscon_fs_asym_mcmc.log'}")
+
+    run_script(folder, "source run_mcmc_expand_average.src", "run_mcmc_expand_average_src.log")
+    # Plot corners and contours
+    plot_corners(directory, filter_name, fit_folder)
+    contours_script = Path(directory).resolve() / "scripts" / "06.FIT" / "plot_position_contours.py"
+    run_script(folder, f"'{sys.executable}' '{contours_script}' --burn {mcmc_burn_in(folder)}",
+               "plot_position_contours.log")
+
+    rate, accepted, rejected = acceptance_rate(folder)
+    return (f"{filter_name}/{fit_folder}: MCMC acceptance rate = {rate:.4f} "
+            f"({accepted} accepted, {rejected} rejected)")
+
+
+def acceptance_rate(folder):
+    """
+    The acceptance rate of the last MCMC run of one fit (the fit is run again after
+    each removed pixel). Returns (rate, accepted, rejected).
+    """
+    accepted, rejected = 0, 0
+    log_text = (Path(folder) / "run_uvp2tri_NOscon_fs_asym_mcmc.log").read_text(errors="replace")
+    for line in log_text.splitlines():
+        if "accepted, rejected" in line:
+            accepted, rejected = int(line.split()[-2]), int(line.split()[-1])
+    rate = accepted / (accepted + rejected) if accepted + rejected > 0 else 0.0
+    return rate, accepted, rejected
+
+
+def read_chain(chain_file):
+    """
+    Read expanded_mcmc.txt, one row per MCMC step. A line with two numbers run
+    together (a value too large for its column) becomes a row of NaN, so the row
+    numbers stay the step numbers.
+    """
+    rows = []
+    n_columns = None
+    with open(chain_file) as file:
+        for line in file:
+            if line.startswith("#") or not line.strip():
+                continue
+            words = line.split()
+            if n_columns is None:
+                n_columns = len(words)
+            try:
+                values = [float(word) for word in words]
+            except ValueError:
+                values = []
+            rows.append(values if len(values) == n_columns else [np.nan] * n_columns)
+    return np.array(rows)
+
+
+def mcmc_burn_in(folder, burn=50000):
+    """
+    The number of steps of expanded_mcmc.txt to leave out. uvp2tri_roman runs
+    the MCMC more than once (the errors are rescaled after the first run) and only
+    the last run is the posterior. This leaves out every earlier run, then burn
+    steps of the last run, as run_mcmc_expand_average.src does.
+    """
+    folder = Path(folder)
+    nmcmc = int(float((folder / "IN.uvp2tri_NOscon_fs_asym_mcmc").read_text().splitlines()[7].split()[0]))
+    n_lines = count_stars(folder / "expanded_mcmc.txt")        # the lines that are not "#"
+    n_runs = max(1, round(n_lines / (nmcmc + 1)))
+    return (n_runs - 1) * (nmcmc + 1) + burn
+
+
+def plot_corners(directory, filter_name, fit_folder, burn=None, exclude=None):
+    """
+    expanded_mcmc_corner.pdf/.png, made by scripts/06.FIT/plot_corners.py.
+        burn      the steps left out (None uses mcmc_burn_in)
+        exclude   the columns to leave out. By default flux1 in a 1-star fit
+                  (it is the same as A0). Columns that do not change and chi2
+                  are always left out by plot_corners.py.
+    Returns the path of the .png (None if the plot was not made).
+    """
+    folder = Path(directory) / "06.FIT" / filter_name / fit_folder
+    if not (folder / "expanded_mcmc.txt").exists():
+        print(f"06.FIT/{filter_name}/{fit_folder}: no expanded_mcmc.txt (run the fit first)")
+        return None
+    if exclude is None:
+        exclude = ["flux1"] if fit_folder == "1star-fit" else []
+    if burn is None:
+        burn = mcmc_burn_in(folder)
+
+    corners_script = Path(directory).resolve() / "scripts" / "06.FIT" / "plot_corners.py"
+    command = f"'{sys.executable}' '{corners_script}' expanded_mcmc.txt --burn {burn}"
+    if len(exclude) > 0:
+        command += " --exclude " + " ".join(exclude)
+    run_script(folder, command, "plot_corners.log")
+    png = folder / "expanded_mcmc_corner.png"
+    return png if png.exists() else None
+
+
+def fit_final(directory, filter_name):
+    """
+    Run the 1-star and the 2-star fit of one filter (run_fit).
+    Returns the two acceptance rates as text.
+    """
+    string_1star = run_fit(directory, filter_name, "1star-fit")
+    string_2star = run_fit(directory, filter_name, "2star-fit")
+    return string_1star, string_2star
+
+
+def tri_fit_opt(directory, filter_name):
+    """Run the (optional) 3-star fit of one filter (run_fit). Returns the acceptance rate as text."""
+    return run_fit(directory, filter_name, "3star-fit")
+
+
+def read_fit_average(log_file):
+    """
+    The averages that run_mcmc_expand_average.src writes at the end of its log, as
+    a dictionary name: (mean, RMS). The names are x1, y1, x2, y2, x3, y3, f1, f2, A0,
+    flux1, flux2, x2-x1, y2-y1, and x, y (the weighted average position of stars 1 and 2).
+    """
+    lines = Path(log_file).read_text(errors="replace").splitlines()
+    first = [i for i, line in enumerate(lines) if line.split()[:1] == ["x1"]][-1]
+    averages = {}
+    # two blocks, each a line of names, a line of means and a line of RMS
+    for start in [first, first + 3]:
+        names = lines[start].split()
+        means = lines[start + 1].split()
+        rms = lines[start + 2].split()[1:]
+        for name, mean, error in zip(names, means, rms):
+            averages[name] = (float(mean), float(error))
+    # the weighted average position, "x +- dx   y +- dy"
+    x, _, dx, y, _, dy = lines[first + 8].split()
+    averages["x"] = (float(x), float(dx))
+    averages["y"] = (float(y), float(dy))
+    return averages
+
+
+def fit_summary(directory, filters):
+    """
+    The final values of the 1-, 2- and 3-star fits of every filter in filters, from
+    run_mcmc_expand_average.log in 06.FIT/<F>/<n>star-fit/. One row per fit, each
+    value as mean ± RMS of the last MCMC run after the burn-in. x, y is the weighted average
+    position of stars 1 and 2. Positions are in pixels from the target.
+    """
+    rows = []
+    for filter_name in filters:
+        for fit_folder in ["1star-fit", "2star-fit", "3star-fit"]:
+            folder = Path(directory) / "06.FIT" / filter_name / fit_folder
+            log_file = folder / "run_mcmc_expand_average.log"
+            if not log_file.exists():
+                continue
+            row = {"filter": filter_name, "fit": fit_folder,
+                   "acceptance": round(acceptance_rate(folder)[0], 3)}
+            for name, (mean, error) in read_fit_average(log_file).items():
+                if mean == 0 and error == 0:
+                    row[name] = ""
+                else:
+                    row[name] = f"{mean:.3f} ± {error:.3f}"
+            rows.append(row)
+    return pd.DataFrame(rows)
 
 
 
@@ -819,12 +1276,9 @@ def filters_master_first(directory, master_filter):
 # Script from LFA Templates #
 #    But modified by Dex    #
 #############################
-
-
-#  from 00.DATA/make_dumo_fits.py (SCI = data + dumo) and xym_source_files/asdf_wcs_hdr.py (the TAN-SIP WCS)
-# Data-quality (DQ) flags
-# Every pixel has a DQ value. It is the sum of the flags of that pixel,
-# e.g. DQ = 6 means saturated (2) + jump (4)
+#  from 00.DATA/make_dumo_fits.py (SCI = data + dumo) and scripts/01.XYM/asdf_wcs_hdr.py (the TAN-SIP WCS)
+# Data quality (DQ) flags. The DQ value of a pixel is the sum of its flags,
+# DQ = 6 means saturated (2) + jump (4)
 
 saturated = 2    # This is similar to FALLBACK_DW from make_dumo_fits.py
 jump = 4         # a sudden jump in the pixel
@@ -840,7 +1294,6 @@ def has_dq_flag(dq, flag):
     return np.bitwise_and(dq, flag) != 0
 
 
-# _cal.asdf -> _cal.fits
 def run_roman_conversion(directory, use_dumo=True):
     """
     This turns every Roman _cal.asdf into a _cal.fits that MORIA can read.
@@ -850,30 +1303,24 @@ def run_roman_conversion(directory, use_dumo=True):
        rst1pass only reads the first part of a FITS file.
     2. DQ, the data quality flag.
     3. ERR, the 1 sigma errors of the pixels.
-
     use_dumo=True (default) makes SCI = data + dumo,
     but SCI = data in pixels that are saturated or have a jump,
     or where dumo is not a number.
-    
     use_dumo=False makes SCI = data everywhere.
-    
-    Running it again simply overwrites the _cal.fits files.
     """
     data_folder = Path(directory) / "00.DATA"
-    # one ASDFs folder per filter, e.g. 00.DATA/F213/ASDFs
+    # one ASDFs folder per filter
     asdf_folders = sorted(data_folder.glob("F*/ASDFs"))
-
     if len(asdf_folders) == 0:
         print("No 00.DATA/<F>/ASDFs folders in", data_folder)
         return
     else: 
         for asdf_folder in asdf_folders:
-            filter_folder = asdf_folder.parent          # e.g. 00.DATA/F213
+            filter_folder = asdf_folder.parent
             asdf_files = sorted(asdf_folder.glob("*_cal.asdf"))
             print(filter_folder.name, ":", len(asdf_files), "_cal.asdf files")
-    
             for asdf_file in asdf_files:
-                # NAME_cal.asdf in ASDFs/  ->  NAME_cal.fits in the filter folder
+                # NAME_cal.asdf in ASDFs/ becomes NAME_cal.fits in the filter folder
                 fits_name = asdf_file.name.replace(".asdf", ".fits")
                 fits_file = filter_folder / fits_name
                 convert_one_roman_image(asdf_file, fits_file, use_dumo)
@@ -881,10 +1328,9 @@ def run_roman_conversion(directory, use_dumo=True):
 
 def convert_one_roman_image(asdf_file, fits_file, use_dumo=True):
     """
-    Write one _cal.fits from one _cal.asdf 
+    Write one _cal.fits from one _cal.asdf.
     """
-    # 1. Read everything we need from the ASDF file.
-    #    Reading it prints warnings about ASDF versions
+    # read everything we need from the ASDF file (this warns about ASDF versions)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         with asdf.open(asdf_file) as asdf_contents:
@@ -899,10 +1345,10 @@ def convert_one_roman_image(asdf_file, fits_file, use_dumo=True):
             filter_name = roman["meta"]["instrument"]["optical_element"]    
             exposure_time = roman["meta"]["exposure"]["exposure_time"]     
             start_time = roman["meta"]["exposure"]["start_time"].isot      
-            # the WCS (pixel -> RA, Dec) in FITS format
+            # the WCS in FITS format
             wcs_header = make_fits_wcs_header(roman["meta"]["wcs"], data.shape)
 
-    # 2. Make the SCI image.
+    # the SCI image
     if use_dumo:
         # In some pixels data + dumo cannot be trusted.
         is_saturated = has_dq_flag(dq, saturated)
@@ -918,22 +1364,17 @@ def convert_one_roman_image(asdf_file, fits_file, use_dumo=True):
         what_sci_is = "data"
         n_plain_data_pixels = sci.size                      # every pixel
 
-    # 3. The header of the SCI image, with which exposure this is, the WCS,
-    #    and two labels saying what SCI is.
-    #    header["KEY"] = (value, comment) is written in the file as
-    #    KEY = value / comment
+    # the header of the SCI image. header["KEY"] = (value, comment) is written as KEY = value / comment
     sci_image_header = fits.Header()
     sci_image_header["EXTNAME"] = ("SCI", "the name of this part")
     sci_image_header["FILTER"] = (filter_name, "Roman WFI filter")
     sci_image_header["DETECTOR"] = (detector, "Roman WFI detector")
     sci_image_header["EXPTIME"] = (exposure_time, "exposure time (s)")
     sci_image_header["DATE-OBS"] = (start_time, "exposure start (UTC)")
-    sci_image_header.update(wcs_header)          # add all the WCS keywords
+    sci_image_header.update(wcs_header)
     sci_image_header["SCIARRAY"] = (what_sci_is, "what SCI is")
     sci_image_header["NDUMOFIX"] = (n_plain_data_pixels, "pixels where SCI = data")
-
-    # 4. Write the FITS file, SCI first (as the "primary" part), then DQ and ERR.
-    #    rst1pass only reads the first part of a FITS file, so SCI has to be first.
+    # SCI first, because rst1pass only reads the first part of a FITS file
     sci_part = fits.PrimaryHDU(sci, header=sci_image_header)
     dq_part = fits.ImageHDU(dq, name="DQ")
     err_part = fits.ImageHDU(err, name="ERR")
@@ -946,12 +1387,9 @@ def convert_one_roman_image(asdf_file, fits_file, use_dumo=True):
 
 def make_fits_wcs_header(roman_wcs, image_shape):
     """
-    The WCS of a Roman image as a FITS header.
-
-    Roman stores its WCS (pixel -> RA, Dec) as a model that FITS cannot hold.
-    to_fits_sip() fits that model with the standard FITS "TAN-SIP" WCS,
-    to 0.01 pixel or better over the whole detector.
-    This code is from asdf_wcr_hdr.py in xym_source_files that Sean shared,
+    The WCS of a Roman image as a FITS header. Roman stores its WCS as a model
+    that FITS cannot hold, so to_fits_sip() fits it with a TAN-SIP WCS, good to
+    0.01 pixel over the whole detector. From asdf_wcs_hdr.py in scripts/01.XYM.
     """
     n_rows, n_columns = image_shape
 
@@ -961,9 +1399,7 @@ def make_fits_wcs_header(roman_wcs, image_shape):
     header = roman_wcs.to_fits_sip(bounding_box=(x_range, y_range),
                                    max_pix_error=0.01,
                                    max_inv_pix_error=0.01)
-
-    # to_fits_sip() also writes keywords about the image size (NAXIS, ...).
-    # astropy writes those itself when it saves the file, so remove them here.
+    # astropy writes the image size keywords itself when it saves the file
     image_size_keywords = ["SIMPLE", "XTENSION", "BITPIX", "NAXIS", "NAXIS1",
                            "NAXIS2", "EXTEND", "PCOUNT", "GCOUNT"]
     for keyword in image_size_keywords:
@@ -973,30 +1409,31 @@ def make_fits_wcs_header(roman_wcs, image_shape):
     return header
 
 
-#  from 00.DATA/target_info.py (00.commands step 3)
 def psf_file(library_folder, filter_name, detector):
     """The library PSF of one filter and detector (see download_library_files)."""
     psf_name = f"STDPSF_RST_{filter_name}_{detector}_5x5_101x101.fits"
     return Path(library_folder).resolve() / "STDPSFs" / filter_name / psf_name
-
-
 def gdc_file(library_folder, detector):
     """The library distortion file (GDC) of one detector."""
     gdc_name = f"STDGDC_ROMAN_{detector}_v2.fits"
     return Path(library_folder).resolve() / "STDGDCs" / gdc_name
 
-############################# 
-# Script from LFA Templates #
-#############################
-npix = 4088 # a Roman detector is 4088 x 4088 pixels
+
+    
+##############################
+###########Unedited###########
+# Scripts from LFA Templates #
+##############################
+# a Roman detector is 4088 x 4088 pixels
+npix = 4088
 def find_target(directory, ra, dec, master_filter, library_folder):
     """
-    STEP 2 (00.commands step 3)
-    For every 00.DATA/<F>/*_cal.fits it finds, from the WCS of the SCI header get the x, y the pixel position of the target (1-indexed, as in the rst1pass star lists), edge  (the distance to the nearest edge of the chip in pixels)
+    STEP 2 (00.commands step 3). The pixel position x, y of the target on every
+    00.DATA/<F>/*_cal.fits (from the WCS of the SCI header, 1-indexed as in the
+    rst1pass star lists) and its distance to the nearest edge of the chip (edge).
     Returns a table with one row per image.
     """
     rows = []
-
     for filter_name in filters_with_images(directory):
         for image in sorted((Path(directory) / "00.DATA" / filter_name).glob("*_cal.fits")):
             x, y = target_pixel_position(image, ra, dec)
@@ -1008,25 +1445,12 @@ def find_target(directory, ra, dec, master_filter, library_folder):
                          "detector": detector_of(image),
                          "x": round(x, 2), "y": round(y, 2), "edge": round(edge, 1),
                          "SCI": what_sci_is})
-
     table = pd.DataFrame(rows)
-
-    # warnings
-    for index, row in table.iterrows():
-        if row["edge"] < 0:
-            print(f"NOT ON THE IMAGE: {row['image']} (move it out of 00.DATA/{row['filter']}/)")
-        elif row["edge"] < EDGE_LIMIT:
-            print(f"near the edge ({row['edge']:.0f} pixels): {row['image']}")
-
     # the expected position in the master frame
     master_rows = table[table["filter"] == master_filter]
     first_master = master_rows.iloc[0]
     gdc = roman_gdc.load(str(gdc_file(library_folder, first_master["detector"])))
     x_master, y_master = gdc.forward(first_master["x"], first_master["y"])
-    print(f"expected position of the target in the master frame "
-          f"(02.commands): x {float(x_master):.1f}, y {float(y_master):.1f}")
-    print(f"  (the distortion-corrected frame of {first_master['image']})")
-
     return table
 
 
@@ -1036,13 +1460,12 @@ def target_pixel_position(image, ra, dec):
     WCS in the header of its SCI part.
     """
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")              # harmless WCS warnings
+        warnings.simplefilter("ignore")
         with fits.open(image) as fits_contents:
             wcs = WCS(fits_contents["SCI"].header)
 
-    # The WCS has a linear part and distortion terms (SIP). Far off the chip
-    # the distortion terms are meaningless, so we first use only the linear
-    # part, and add the distortion terms only when the target is near the chip.
+    # far off the chip the SIP distortion terms are meaningless, so they are
+    # only used when the linear WCS puts the target near the chip
     x, y = wcs.wcs_world2pix(ra, dec, 1)
     if -500 < x < npix + 500 and -500 < y < npix + 500:
         x, y = wcs.all_world2pix(ra, dec, 1)
@@ -1054,9 +1477,8 @@ def target_pixel_position(image, ra, dec):
 
 def color_index(filter_name, master_filter, stars):
     """
-    The color of every star from filter_name and the master filter, always
-    blue minus red (the filter with the smaller number is the bluer one),
-    e.g. F062 - F213. Returns (colors, label).
+    The color of every star from filter_name and the master filter, blue minus
+    red (the filter with the smaller number is the bluer one). Returns (colors, label).
     """
     m_filter = stars[f"mag_{filter_name}"].to_numpy()
     m_master = stars[f"mag_{master_filter}"].to_numpy()
@@ -1101,15 +1523,9 @@ def cmd_diagram(directory, master_filter, color_filter,
                 ref_dmag=2.0, cal_mag=-10.0, cal_dmag=1.5, cal_dcol=1.2, cal_radius=300,
                 show_rejected=False):
     """
-    02.commands step 2 (cmd_diagram.py of the LFA template). The CMD and
-    the star lists, from the MATCHUP files of 02.CMD/ with the target on
-    the first star line (put_target_first).
-
-    The CMD is the master filter's magnitude against the color, color_filter
-    minus master (blue minus red, e.g. F062 - F213). The color filter's
-    magnitude goes in the "V" column of the lists. A third filter, if there
-    is one, is only plotted (the upper-right panel).
-
+    The CMD is the master filter's magnitude against the color (blue minus red)
+    of color_filter and the master. The color filter's magnitude goes in the "V"
+    column of the lists. A third filter is only plotted (upper right panel).
     Selections (all relative to the target)
       PSF stars         master mag from target - dmag_bright to target +
                         dmag_faint (both default dmag), not brighter than
@@ -1123,7 +1539,6 @@ def cmd_diagram(directory, master_filter, color_filter,
                         within ref_dmag of the target, within radius
       calibration stars |master mag - cal_mag| < cal_dmag and
                         |color - target color| < cal_dcol, within cal_radius
-
     Writes in 02.CMD/
       NEARBY_SIM_STARS.XYIVB_targ   x y m_master m_color upsf (target first, upsf=0)
       NEARBY_REF_STARS.XYIVB_targ   x y m_master m_color      (target not included)
@@ -1135,7 +1550,7 @@ def cmd_diagram(directory, master_filter, color_filter,
     """
     cmd_folder = Path(directory) / "02.CMD"
 
-    # 1. the filters and the stars
+    # the filters and the stars
     stars = read_all_filters(directory, master_filter)
     if f"mag_{color_filter}" not in stars:
         raise ValueError(f"no 02.CMD/MATCHUP.{color_filter}.XYM.02 "
@@ -1177,9 +1592,7 @@ def cmd_diagram(directory, master_filter, color_filter,
     print(f"stars: {len(x)} in the master list, {has_color.sum()} with {color_label}"
           + (f", {has_color3.sum()} with {color3_label}" if plot_filter else ""))
 
-    # 2. the PSF stars
-    #    The magnitude window may reach further to the bright side, but stops
-    #    short of the saturated stars (the star lists end at saturation).
+    # the PSF stars. The magnitude window stops short of the saturated stars
     if dmag_bright is None:
         dmag_bright = dmag
     if dmag_faint is None:
@@ -1197,7 +1610,7 @@ def cmd_diagram(directory, master_filter, color_filter,
     psf = psf & ~crowded
     n_psf = psf.sum() - 1                               # without the target
 
-    # 3. the reference and calibration stars
+    # the reference and calibration stars
     reference = (similar_color & (distance < radius) & ~is_target
                  & (np.abs(m_master - target_mag) < ref_dmag)
                  & (np.abs(m_color - m_color[0]) < ref_dmag))
@@ -1214,11 +1627,11 @@ def cmd_diagram(directory, master_filter, color_filter,
         print(f"WARNING: {n_psf} PSF stars; MORIA wants 20-40 "
               f"(change dmag_bright / dmag_faint / dcol / radius)")
 
-    # 4. the star lists (the formats MORIA reads)
+    # the star lists
     write_star_lists(cmd_folder, master_filter, color_filter, x, y, n_id,
                      m_master, m_color, psf, reference, calibration)
 
-    # 5. the plots
+    # the plots
     selection = {"psf": psf & ~is_target, "crowded": crowded, "reference": reference,
                  "calibration": calibration, "n_psf": n_psf, "isolation": isolation}
     window = {"brightest": brightest, "faintest": faintest, "dcol": dcol,
@@ -1514,20 +1927,17 @@ def plot_cmds(directory, master_filter, xlim=None, ylim=None, limits=None,
     """
     One CMD for every pair of filters with a MATCHUP file in 02.CMD/, and the
     sky positions of the stars measured in every filter (plot_cmds.py of the
-    LFA template). Only for looking at. The star lists are made once, by
-    cmd_diagram().
+    LFA template).
+    
+    The star lists are made once, by cmd_diagram().This does not modify that. 
 
-    Each CMD is blue minus red (the filter with the smaller number is the
-    bluer one) against the magnitude of the master filter, or of the red
-    filter if the master is not one of the two. E.g. with F062, F184, F213
-    (master F213) this makes F062 - F184 vs F184, F062 - F213 vs F213, F184 - F213 vs F213.
-    A star is plotted only if both of its filters measured it (mag != 0).
-    The target (the first star line) is the grey x.
+    Each CMD is blue minus red against the magnitude of the master filter, or of
+    the red filter if the master is not one of the two. A star is plotted only if
+    both filters measured it. The target is the grey x.
 
     xlim, ylim  (lo, hi) of the color and magnitude axes of every CMD
                 (by default all the stars, and bright is always up)
-    limits      the limits of single CMDs, e.g.
-                {"F062-F213": {"xlim": (-1, 2), "ylim": (-12, -4)}}
+    limits      the limits of single CMDs, like {"F062-F213": {"xlim": (-1, 2)}}
     mark        a match_candidates() output (02.CMD/<stem>_matched.csv). Its
                 matched stars are marked on every plot, a color and symbol
                 per value of the mark_label column. A marked star not measured
@@ -1661,7 +2071,7 @@ def make_master_matchup(directory, master_filter):
     same order, with the columns
         xbar xsig ybar ysig        position (master MATCHUP file)
         m<F> s<F>                  mbar, msig of every filter, the master
-                                   first (e.g. m213 s213 m062 s062 m184 s184)
+                                   first
         RA Dec                     degrees (master MATCHUP file, columns 18-19)
     mbar = 0 and msig = 9.999 are kept as they are (not measured in enough of
     that filter's images). A comment at the end of a master line (#target)
@@ -1773,13 +2183,11 @@ def match_candidates(directory, master_filter, csv_file, ra_col="ra", dec_col="d
 
     Each star is matched to the nearest MATCHUP star, with the RA, Dec of
     columns 18-19 of the master MATCHUP file. It is a match if it is within
-    max_sep mas (100 mas ~ 1 pixel). Otherwise it is "no match" (fainter
-    than the MATCHUP limit, or blended with a brighter star).
-
-    Second check. If the CSV has a calibrated magnitude in the master filter
-    (column cal_mag, default "<master>_lc_mag", e.g. f213_lc_mag), the zero
-    point calibrated - instrumental is the median over the matches, and a match
-    more than zp_tol mag off it is flagged "check dmag".
+    max_sep mas (100 mas is about 1 pixel).
+    If the CSV has a calibrated magnitude in the master filter (column cal_mag,
+    default "<master>_lc_mag"), the zero point is the median of calibrated -
+    instrumental over the matches, and a match more than zp_tol mag off it is
+    flagged "check dmag".
 
     Writes in 02.CMD/ (<stem> = the CSV's name without .csv)
       <stem>_matched.csv   the CSV columns, then match (1/0), nid (N-ID of the
@@ -1799,7 +2207,7 @@ def match_candidates(directory, master_filter, csv_file, ra_col="ra", dec_col="d
     if cal_mag is None:
         cal_mag = f"{master_filter.lower()}_lc_mag"
 
-    # 1. the CSV
+    # the CSV
     with open(csv_file, newline="") as file:
         rows = list(csv.DictReader(file))
     names = list(rows[0].keys())
@@ -1816,7 +2224,7 @@ def match_candidates(directory, master_filter, csv_file, ra_col="ra", dec_col="d
     star_ids = [row[id_name] if id_name else str(i + 1) for i, row in enumerate(rows)]
     labels = [row[label_name] if label_name else "" for row in rows]
 
-    # 2. the MATCHUP stars
+    # the MATCHUP stars
     stars = read_all_filters(directory, master_filter)
     x = stars["x"].to_numpy()
     y = stars["y"].to_numpy()
@@ -1825,8 +2233,7 @@ def match_candidates(directory, master_filter, csv_file, ra_col="ra", dec_col="d
     dec = stars["dec"].to_numpy()
     mags = {f: stars[f"mag_{f}"].to_numpy() for f in filters}
 
-    # 3. the nearest and next-nearest MATCHUP star of every CSV star, in mas
-    #    on the sky (flat sky around the middle of the list)
+    # the nearest and next nearest MATCHUP star of every CSV star, in mas on the sky
     ra0 = np.median(csv_ra)
     dec0 = np.median(csv_dec)
     cos_dec = np.cos(np.radians(dec0))
@@ -1848,7 +2255,7 @@ def match_candidates(directory, master_filter, csv_file, ra_col="ra", dec_col="d
               f"offset MATCHUP - CSV: RA {np.median(offsets[:, 0]):+.0f}, "
               f"Dec {np.median(offsets[:, 1]):+.0f} mas")
 
-    # 4. the zero point, from the calibrated magnitudes of the matches
+    # the zero point, from the calibrated magnitudes of the matches
     dmag = np.full(len(rows), np.nan)
     if cal_name:
         calibrated = np.array([float(row[cal_name]) for row in rows])
@@ -1861,7 +2268,7 @@ def match_candidates(directory, master_filter, csv_file, ra_col="ra", dec_col="d
             print(f"zero point {cal_name} - {master_filter} = {zero_point:.3f} "
                   f"(median of {usable.sum()} matches)")
 
-    # 5. the flags (two CSV stars on one MATCHUP star, or a magnitude that is off)
+    # the flags (two CSV stars on one MATCHUP star, or a magnitude that is off)
     csv_stars_of = {}
     for i in np.flatnonzero(is_match):
         csv_stars_of.setdefault(nearest[i], []).append(star_ids[i])
@@ -1876,7 +2283,7 @@ def match_candidates(directory, master_filter, csv_file, ra_col="ra", dec_col="d
         else:
             flags.append("ok")
 
-    # 6. the table
+    # the table
     table = pd.DataFrame({"id": star_ids, "label": labels, "match": is_match.astype(int),
                           "nid": n_id[nearest], "row": nearest,
                           "x": x[nearest].round(3), "y": y[nearest].round(3),
@@ -1902,7 +2309,7 @@ def match_candidates(directory, master_filter, csv_file, ra_col="ra", dec_col="d
     print(f"02.CMD/{out.name}  (sep, nn2_mas = distance to the nearest and next-nearest "
           f"MATCHUP star, mas; 1 pixel = {roman_pixel_scale * 1000:.0f} mas)")
 
-    # 7. the cutouts
+    # the cutouts
     stacks = {f: load_stack(directory, f) for f in filters}
     tree = cKDTree(np.column_stack([x, y]))
     pdf_name = cmd_folder / f"{stem}_cutouts.pdf"
@@ -1910,8 +2317,7 @@ def match_candidates(directory, master_filter, csv_file, ra_col="ra", dec_col="d
     with plt.rc_context({"text.usetex": False, "font.size": 11}), PdfPages(pdf_name) as pdf:
         for i in range(len(rows)):
             fig, axes = plt.subplots(1, len(filters), figsize=(4.4 * len(filters), 4.9))
-            # the center is the CSV position in the master frame, from the
-            # master stack's WCS (or another stack's)
+            # the center is the CSV position in the master frame
             stack = stacks[master_filter]
             if stack is None:
                 stack = next(s for s in stacks.values() if s is not None)
