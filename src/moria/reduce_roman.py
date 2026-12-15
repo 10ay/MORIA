@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 import warnings
 from concurrent.futures import ThreadPoolExecutor
@@ -31,6 +32,10 @@ from moria import roman_gdc
 ######################
 # Data preparation, everything before STEP 1
 libr_url = "https://www.stsci.edu/~jayander/RST1PASS/LIB"
+# Filters whose library PSF has another name. F146 has a strong color dependence and
+# the library has no F146 PSF, only color slices in STDPSFs/F146/, B146 ("blue",
+# instrumental F087-F213 = -2.0) and G146 ("green", F087-F213 = -0.5). We use G146.
+psf_name_of_filter = {"F146": "G146"}
 rst1pass_path = Path(__file__).parent / "fortran_compile" / "rst1pass.e"
 
 
@@ -109,34 +114,74 @@ def download_library_files(data_folder, library_folder):
     """
     Download the library PSF of every filter + detector that has data, and the
     distortion file (GDC) of every detector, into library_folder.
+    Images whose filter + detector has no PSF on the library website
+    are moved to trash/no_library_psf/ (see move_images_without_psf).
     """
     detectors = []
+    no_psf = []
     for asdf_file in sorted(data_folder.glob("F*/ASDFs/*_cal.asdf")):
         filter_name = asdf_file.parent.parent.name
         detector = asdf_file.name.split("_")[2].upper()
-        psf_name = f"STDPSF_RST_{filter_name}_{detector}_5x5_101x101.fits"
+        psf_name = psf_file(library_folder, filter_name, detector).name
         psf_url = f"{libr_url}/STDPSFs/{filter_name}/{psf_name}"
-        download_file(psf_url, library_folder / "STDPSFs" / filter_name / psf_name)
+        if not download_file(psf_url, library_folder / "STDPSFs" / filter_name / psf_name):
+            no_psf.append(asdf_file)
+            continue
         if detector not in detectors:
             detectors.append(detector)
+    move_images_without_psf(data_folder.parent, no_psf)
     for detector in detectors:
         gdc_name = f"STDGDC_ROMAN_{detector}_v2.fits"
         gdc_url = f"{libr_url}/STDGDCs/V2/{gdc_name}"
-        download_file(gdc_url, library_folder / "STDGDCs" / gdc_name)
+        if not download_file(gdc_url, library_folder / "STDGDCs" / gdc_name):
+            raise FileNotFoundError(f"{gdc_url} is not on the library website")
+
+
+def move_images_without_psf(directory, cal_files):
+    """
+    Move the images in cal_files (..._cal.asdf, with their ..._wcs.asdf) to
+    trash/no_library_psf/00.DATA/<F>/. A filter with no image left is moved there
+    too, with its 01.XYM/<F> folder, so the later steps do not see it.
+    """
+    if len(cal_files) == 0:
+        return
+    trash = directory / "trash" / "no_library_psf"
+    for cal_file in cal_files:
+        filter_name = cal_file.parent.parent.name
+        prefix = cal_file.name[:-len("cal.asdf")]       # r..._0001_wfi01_f146_
+        for file in sorted(cal_file.parent.glob(prefix + "*")):
+            move_file(file, trash / "00.DATA" / filter_name)
+    print("No library PSF:", len(cal_files), "image(s) moved to", trash)
+    for filter_folder in sorted((directory / "00.DATA").glob("F*")):
+        if not any(filter_folder.glob("ASDFs/*_cal.asdf")):
+            print("No library PSF for any image of", filter_folder.name, "- filter skipped")
+            move_folder(filter_folder, trash / "00.DATA" / filter_folder.name)
+            xym_folder = directory / "01.XYM" / filter_folder.name
+            if xym_folder.exists():
+                move_folder(xym_folder, trash / "01.XYM" / filter_folder.name)
 
 
 def download_file(url, file):
     """
     Download url into file, unless the file is already there.
+    Returns False if the file is not on the website (HTTP 404), True otherwise.
     """
     if file.exists():
-        return
+        return True
     file.parent.mkdir(parents=True, exist_ok=True)
     print("Downloading file:", file.name)
     # download into a temporary name first
     temporary_file = file.with_name(file.name + ".part")
-    urllib.request.urlretrieve(url, temporary_file)
+    try:
+        urllib.request.urlretrieve(url, temporary_file)
+    except urllib.error.HTTPError as error:
+        temporary_file.unlink(missing_ok=True)
+        if error.code == 404:
+            print("Not on the library website:", file.name)
+            return False
+        raise
     temporary_file.rename(file)
+    return True
 
 
 def detector_of(file):
@@ -1278,6 +1323,118 @@ def fit_summary(directory, filters):
     return pd.DataFrame(rows)
 
 
+def two_star_chain(directory, filter_name, fit_folder="2star-fit", burn=None):
+    """
+    The MCMC chain of a fit (expanded_mcmc.txt) after the burn-in, as a table
+    with the columns x1 y1 x2 y2 x3 y3 f1 f2 A0 flux1 flux2 flux3 chi2.
+    """
+    folder = Path(directory) / "06.FIT" / filter_name / fit_folder
+    if burn is None:
+        burn = mcmc_burn_in(folder)
+    names = ["x1", "y1", "x2", "y2", "x3", "y3", "f1", "f2", "A0", "flux1", "flux2", "flux3", "chi2"]
+    chain = pd.DataFrame(read_chain(folder / "expanded_mcmc.txt"), columns=names)
+    return chain.iloc[burn:].dropna().reset_index(drop=True)
+
+
+def roman_ab_zero_point(directory, filter_name):
+    """
+    The AB zero point of a filter, from the flux calibration that every Roman
+    _cal image carries (meta.photometry). conversion_megajanskys turns DN/s into
+    MJy/sr and pixel_area is the size of a pixel in sr, so a flux of 1 DN/s is
+    conversion * 1e6 * pixel_area Jy, and AB = -2.5 log10(flux in Jy / 3631).
+        zero point = -2.5 log10(conversion * 1e6 * pixel_area / 3631)
+    The images of 00.DATA/<F>/ are on different detectors, each with its own
+    calibration, and the fit gives one flux from all of them, so this returns
+    the mean zero point of the images, the spread (rms) between them, and the
+    uncertainty of the calibration itself (from conversion_megajanskys_uncertainty).
+    """
+    zero_points = []
+    uncertainties = []
+    for image in sorted((Path(directory) / "00.DATA" / filter_name).glob("*_cal.fits")):
+        asdf_file = image.parent / "ASDFs" / image.name.replace(".fits", ".asdf")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with asdf.open(asdf_file, lazy_load=True) as asdf_contents:
+                photometry = asdf_contents["roman"]["meta"]["photometry"]
+                conversion = photometry["conversion_megajanskys"]
+                conversion_error = photometry["conversion_megajanskys_uncertainty"]
+                pixel_area = photometry["pixel_area"]
+        zero_points.append(-2.5 * np.log10(conversion * 1e6 * pixel_area / 3631))
+        uncertainties.append(2.5 / np.log(10) * conversion_error / conversion)
+    return np.mean(zero_points), np.std(zero_points), np.mean(uncertainties)
+
+
+def stack_angle(directory, filter_name):
+    """
+    The angle of the y axis of the stack 01.XYM/<F>/outputq.fits on the sky,
+    in degrees east of north (like PA_APER of an HST image), from the CD
+    matrix of its header.
+    """
+    header = fits.getheader(Path(directory) / "01.XYM" / filter_name / "outputq.fits")
+    return np.degrees(np.arctan2(header["CD1_2"], header["CD2_2"])) % 360
+
+
+def HST_separation_conversion(directory, filters, fit_folder="2star-fit", pixel_scale_mas=110.0, burn=None):
+    """
+    The East and North separation of star 1 from star 2, and the magnitudes of
+    stars 1 and 2, for one fit (fit_folder, like "2star-fit" or "3star-fit")
+    of every filter in filters. One row per filter.
+
+    It works like the HST conversion script. The positions (pixels of the
+    master frame) are turned by the angle of the stack on the sky (stack_angle,
+    like PA_APER), then multiplied by pixel_scale_mas (110 mas per pixel for
+    the Roman WFI). For these images x' points west, so the east separation is
+    x2' - x1' and the north separation is y1' - y2'.
+
+    This is done for every step of the MCMC chain after the burn-in, and each
+    value is the median and the rms of the steps. mag1 and mag2 are
+    instrumental, -2.5 log10(flux), with flux in the units of the empirical PSF.
+    mag1_AB and mag2_AB add the AB zero point of the Roman flux calibration
+    (roman_ab_zero_point). zp_AB_spread is the spread of the zero point between
+    the detectors and zp_AB_err the uncertainty of the calibration.
+    """
+    if fit_folder == "1star-fit":
+        print("A 1star-fit has only one star, so there is no separation. Use 2star-fit or 3star-fit.")
+        return pd.DataFrame()
+    rows = []
+    for filter_name in filters:
+        folder = Path(directory) / "06.FIT" / filter_name / fit_folder
+        if not (folder / "expanded_mcmc.txt").exists():
+            print(f"{filter_name}: no {fit_folder} (no expanded_mcmc.txt in {folder})")
+            continue
+        chain = two_star_chain(directory, filter_name, fit_folder, burn)
+        angle = stack_angle(directory, filter_name)
+        theta = np.radians(angle)
+        # the HST script. Turn both stars by theta
+        x1_turned = chain["x1"] * np.cos(theta) - chain["y1"] * np.sin(theta)
+        y1_turned = chain["x1"] * np.sin(theta) + chain["y1"] * np.cos(theta)
+        x2_turned = chain["x2"] * np.cos(theta) - chain["y2"] * np.sin(theta)
+        y2_turned = chain["x2"] * np.sin(theta) + chain["y2"] * np.cos(theta)
+        zero_point, zero_point_spread, zero_point_error = roman_ab_zero_point(directory, filter_name)
+        steps = pd.DataFrame({
+            "x1": chain["x1"], "y1": chain["y1"], "x2": chain["x2"], "y2": chain["y2"],
+            "east_mas": (x2_turned - x1_turned) * pixel_scale_mas,
+            "north_mas": (y1_turned - y2_turned) * pixel_scale_mas,
+            "flux1": chain["flux1"], "flux2": chain["flux2"],
+            "mag1": -2.5 * np.log10(chain["flux1"]),
+            "mag2": -2.5 * np.log10(chain["flux2"]),
+        })
+        steps["separation_mas"] = np.hypot(steps["east_mas"], steps["north_mas"])
+        steps["mag1_AB"] = steps["mag1"] + zero_point
+        steps["mag2_AB"] = steps["mag2"] + zero_point
+        row = {"filter": filter_name, "fit": fit_folder, "angle_deg": round(angle, 3),
+               "steps": len(chain)}
+        for name in ["x1", "y1", "x2", "y2", "east_mas", "north_mas", "separation_mas",
+                     "flux1", "flux2", "mag1", "mag2", "mag1_AB", "mag2_AB"]:
+            row[name] = steps[name].median()
+            row[name + "_err"] = steps[name].std()
+        row["zp_AB"] = zero_point
+        row["zp_AB_spread"] = zero_point_spread
+        row["zp_AB_err"] = zero_point_error
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
 
 ############################# 
 # Script from LFA Templates #
@@ -1418,7 +1575,7 @@ def make_fits_wcs_header(roman_wcs, image_shape):
 
 def psf_file(library_folder, filter_name, detector):
     """The library PSF of one filter and detector (see download_library_files)."""
-    psf_name = f"STDPSF_RST_{filter_name}_{detector}_5x5_101x101.fits"
+    psf_name = f"STDPSF_RST_{psf_name_of_filter.get(filter_name, filter_name)}_{detector}_5x5_101x101.fits"
     return Path(library_folder).resolve() / "STDPSFs" / filter_name / psf_name
 def gdc_file(library_folder, detector):
     """The library distortion file (GDC) of one detector."""
