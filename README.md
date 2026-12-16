@@ -1,10 +1,5 @@
 # MORIA: Microlensing Object high-Resolution Imaging Analysis (MORIA)
 
-## Website 
-
-
-[Click here for website](https://10ay.github.io/MORIA/)
-
 ## How to Install
 
 The easiest way to install this code is to first clone it. You can do this by running the command below:
