@@ -478,42 +478,41 @@ def move_folder(folder, destination):
 # MATCHUP. Match the stars of all images and stack them.
 # Jay Anderson's ASDF reader, which run_img2sam.src needs to compile img2sam_roman
 asdf_tools = Path(__file__).parent / "fortran_compile" / "rst1pass" / "02.ASDF_TOOLS"
-def make_xym_programs_runnable(folder):
+def compile_xym_programs(folder, programs=("xym2mat", "xym2bar")):
     """
-    Make xym2mat and xym2bar in one folder run on this computer.
-    They come compiled with the LFA template, and look for the gfortran
-    libraries where they were on the computer they were compiled on. A library
-    that is not there is pointed at the one in the lib folder of this Python
-    environment (where conda keeps the gfortran libraries).
+    Compile xym2mat and xym2bar in one folder from their Fortran sources
+    (xym2mat.F and xym2bar.F, copied in from scripts/ of the LFA template).
+    They are compiled on this computer every time the step runs, so they work on
+    any computer with gfortran (a Mac or Linux, like the Roman Research Nexus),
+    and a program left over from an older version is never used.
+    03.LOC_TRANS/<F>/ only needs xym2mat, so it passes programs=("xym2mat",).
+    Returns True if every program compiled, False otherwise.
     """
-    this_computers_libraries = Path(sys.prefix) / "lib"
-
-    for program in [folder / "xym2mat", folder / "xym2bar"]:
-        # 03.LOC_TRANS/<F>/ has xym2mat but no xym2bar
-        if not program.exists():
-            continue
-        # otool -L lists the libraries a program needs (the first line is the program)
-        otool_output = subprocess.run(["otool", "-L", program],
-                                      capture_output=True, text=True).stdout
-        needed_libraries = [line.split()[0] for line in otool_output.splitlines()[1:]]
-        changes = []
-        for library in needed_libraries:
-            # system libraries (/usr/lib, /System) are always there
-            if library.startswith("/usr/lib") or library.startswith("/System"):
-                continue
-            if Path(library).exists():
-                continue
-            replacement = this_computers_libraries / Path(library).name
-            if replacement.exists():
-                changes = changes + ["-change", library, str(replacement)]
-            else:
-                print(f"{folder.name}/{program.name} needs {Path(library).name}, which is "
-                      f"not in {this_computers_libraries}. So, install gfortran with conda")
-        if len(changes) > 0:
-            subprocess.run(["install_name_tool"] + changes + [str(program)], capture_output=True)
-            subprocess.run(["codesign", "--force", "--sign", "-", program], capture_output=True)
-            print(f"{folder.name}/{program.name} is now using the gfortran libraries "
-                  f"in {this_computers_libraries}")
+    folder = Path(folder)
+    if shutil.which("gfortran") is None:
+        print("gfortran is not installed, so xym2mat and xym2bar cannot be compiled. "
+              "Install it, for example with  conda install -c conda-forge gfortran")
+        return False
+    for program in programs:
+        source = folder / f"{program}.F"
+        # a folder made before the sources were in the template has no .F yet,
+        # so it is copied in from scripts/<step>/ of the target
+        template_source = folder.parent.parent / "scripts" / folder.parent.name / source.name
+        if not source.exists() and template_source.exists():
+            shutil.copy2(template_source, source)
+        if not source.exists():
+            print(f"{folder.name}/{source.name} is not there "
+                  f"(copy it from scripts/ of LFA_TEMPLATE_noData)")
+            return False
+        # remove the old program first, so a failed compile cannot leave it in use
+        (folder / program).unlink(missing_ok=True)
+        result = subprocess.run(["gfortran", "-O2", source.name, "-o", program],
+                                cwd=folder, capture_output=True, text=True)
+        if result.returncode != 0 or not (folder / program).exists():
+            print(f"{folder.name}/{source.name} did not compile")
+            print(result.stderr[-2000:])
+            return False
+    return True
 
 
 def clean_star_list(star_list):
@@ -565,7 +564,10 @@ def make_matchup_files(directory, master_filter, n_at_once=5):
     xym_folder = Path(directory) / "01.XYM"
     master_list = xym_folder / master_filter / f"MATCHUP.{master_filter}.XYM.02"
     for filter_name in filters_with_images(directory):
-        make_xym_programs_runnable(xym_folder / filter_name)
+        if not compile_xym_programs(xym_folder / filter_name):
+            print(f"{filter_name}: there was a problem compiling xym2mat and xym2bar "
+                  f"in {xym_folder / filter_name}")
+            return
     # clean the header lines of the rst1pass star lists
     for star_list in sorted(xym_folder.glob("F*/*.xympqrds")):
         clean_star_list(star_list)
@@ -803,7 +805,7 @@ def filters_master_first(directory, master_filter):
 loc_trans_scripts = ["make_IN_files.src", "run_xym2mat.src",
                      "run_img2extract_roman_psflist_simst.src",
                      "run_img2extract_roman_psflist_Cal.src",
-                     "img2extract_roman_psflist.F", "xym2mat"]
+                     "img2extract_roman_psflist.F", "xym2mat.F"]
 extract_psf_scripts = ["run_uvp2psf_simst_1.src", "run_uvp2psf_simst_2.src",
                        "subtract_neighbors.py", "uvp2psf_roman.F", "library_psfs.py"]
 
@@ -893,7 +895,9 @@ def loc_trans(directory, master_filter):
              ("source run_img2extract_roman_psflist_Cal.src", "run_img2extract_Cal_src.log")]
     for filter_name in filters_master_first(directory, master_filter):
         folder = make_filter_folder(directory / "03.LOC_TRANS", filter_name, loc_trans_scripts)
-        make_xym_programs_runnable(folder)
+        if not compile_xym_programs(folder, programs=("xym2mat",)):
+            print(f"{filter_name}: there was a problem compiling xym2mat in {folder}")
+            continue
         set_line(folder / "make_IN_files.src", "MASTERLIST=",
                  f"MASTERLIST=../../02.CMD/MATCHUP.{master_filter}.XYM.02")
         # copy in the star lists
