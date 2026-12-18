@@ -32,6 +32,7 @@ import urllib.error
 import urllib.request
 import warnings
 from concurrent.futures import ThreadPoolExecutor
+from multiprocessing import Pool
 from pathlib import Path
 
 import asdf
@@ -2683,9 +2684,9 @@ def roman_vega_ab(filter_name):
         return float(synphot.Observation(vega, band).effstim(u.ABmag).value)
 
 
-###############################################################################
-### Joint fit of several filters (06.FIT/joint_<n>star)                     ###
-### 03.fitting_psfs.ipynb, Steps 10-13                                       ###
+#################################################################################
+### Joint fit of several filters (06.FIT/joint_<n>star)##########################
+### 03.fitting_psfs.ipynb########################################################
 ###############################################################################
 # In the joint fit every star has one position (x, y), the same in every filter.
 # The flux of every star in every filter is a free parameter.
@@ -2735,7 +2736,7 @@ def joint_fit_data(directory, filters, box=2.0):
     
     data = {name: np.concatenate(values) for name, values in columns.items()}
     data["use"] = np.ones(len(data["value"]), dtype=bool)    # True if the pixel is used in the fit
-    data["psfs"] = psfs                                      # the PSF of every image
+    data["psfs"] = np.array(psfs)                            # the PSF of every image, psfs[e] is image e
     data["filters"] = list(filters)
     data["box"] = box
     data["error_scale"] = np.ones(len(filters))              # set by joint_clean_filter
@@ -2982,7 +2983,7 @@ def filter_data(data, k):
     one["image"] = np.searchsorted(images_of_filter, data["image"][pixels])   # 0, 1, 2, ...
     one["filter"] = np.zeros(pixels.sum(), dtype=int)
     one["use"] = np.ones(pixels.sum(), dtype=bool)
-    one["psfs"] = [data["psfs"][e] for e in images_of_filter]
+    one["psfs"] = data["psfs"][images_of_filter]
     one["filters"] = [data["filters"][k]]
     one["box"] = data["box"]
     one["error_scale"] = np.ones(1)
@@ -3024,8 +3025,85 @@ def joint_clean_filter(data, k, n_stars, starts, chi2cut, separation_prior=None)
     data["use"][data["filter"] == k] = one["use"]
 
 
+def joint_mcmc_state(data, n_stars, separation_prior):
+    """
+    The numbers joint_log_probability needs, computed once before the MCMC:
+    the weight 1 / error^2 of every used pixel (0 for a pixel that is not used),
+    and which image every pixel belongs to (onehot[i, e] = 1 if pixel i is in image e).
+
+    Used in: joint_fit.
+    """
+    errors = data["error"] * data["error_scale"][data["filter"]]
+    weights = np.where(data["use"], 1.0 / errors ** 2, 0.0)
+    onehot = np.zeros((len(data["value"]), len(data["psfs"])))
+    onehot[np.arange(len(data["value"])), data["image"]] = 1.0
+    return {"data": data, "n_stars": n_stars, "n_filters": len(data["filters"]),
+            "separation_prior": separation_prior, "weights": weights, "onehot": onehot,
+            "weight_sum": weights @ onehot}
+
+
+def joint_log_probability(values, state):
+    """
+    log probability = -chi2 / 2 of many walkers at once (values has one row per
+    walker: x1, y1, ..., then the flux of every star in every filter).
+    The same numbers as joint_chi2 and joint_separation_chi2 for one walker at a
+    time, computed with numpy for all walkers together, which is much faster:
+        star light   flux of star s in the filter of the pixel * PSF of star s at the pixel
+        sky          the weighted mean of what the stars leave, for every image (joint_skies)
+        chi2         the sum over the used pixels of (value - model)^2 / error^2
+    A walker with a flux below 0, or a star more than box pixels from the target,
+    gets -inf (not allowed).
+
+    Used in: joint_fit.
+    """
+    data = state["data"]
+    n_stars = state["n_stars"]
+    values = np.atleast_2d(values)
+    positions = values[:, :2 * n_stars]
+    fluxes = values[:, 2 * n_stars:].reshape(len(values), state["n_filters"], n_stars)
+    allowed = np.all(fluxes >= 0, axis=(1, 2)) & np.all(np.abs(positions) <= data["box"], axis=1)
+
+    light = np.zeros((len(values), len(data["value"])))                 # one row per walker
+    for s in range(n_stars):
+        star_image = psf_value(data["psfs"], data["image"], data["du"] - positions[:, [2 * s]],
+                               data["dv"] - positions[:, [2 * s + 1]])
+        light = light + fluxes[:, data["filter"], s] * star_image
+    left = data["value"] - light                                          # what the stars leave
+    skies = np.divide((left * state["weights"]) @ state["onehot"], state["weight_sum"],
+                      out=np.zeros((len(values), len(data["psfs"]))), where=state["weight_sum"] > 0)
+    chi2 = np.sum(state["weights"] * (left - skies[:, data["image"]]) ** 2, axis=1)
+
+    if state["separation_prior"] is not None and n_stars >= 2:
+        separation = np.hypot(positions[:, 0] - positions[:, 2], positions[:, 1] - positions[:, 3])
+        chi2 = chi2 + ((separation - state["separation_prior"][0]) / state["separation_prior"][1]) ** 2
+    return np.where(allowed, -0.5 * chi2, -np.inf)
+
+
+# the state of the joint fit in every worker process (set once, by joint_fit)
+joint_worker_state = None
+
+
+def set_joint_worker_state(state):
+    """
+    Keep the state of the joint fit in a worker process.
+
+    Used in: joint_fit (when n_processes > 1).
+    """
+    global joint_worker_state
+    joint_worker_state = state
+
+
+def joint_log_probability_in_worker(values):
+    """
+    joint_log_probability for a part of the walkers, in a worker process.
+
+    Used in: joint_fit (when n_processes > 1).
+    """
+    return joint_log_probability(values, joint_worker_state)
+
+
 def joint_fit(directory, filters, n_stars, starts, box=2.0, chi2cut=45.0,
-              n_walkers=64, n_steps=6000, burn=2000, separation_prior=None):
+              n_walkers=64, n_steps=6000, burn=2000, separation_prior=None, n_processes=4):
     """
     The joint fit of all filters with n_stars stars.
     1. Read the pixels within box pixels of the target (joint_fit_data).
@@ -3042,6 +3120,9 @@ def joint_fit(directory, filters, n_stars, starts, box=2.0, chi2cut=45.0,
        separation_prior = (mean, sigma) in master pixels adds a Gaussian prior on
        the separation of stars 1 and 2 (the lens and the source), the constraint
        on their separation from the light curve. Their fluxes stay free.
+       The walkers are computed all at once (joint_log_probability, emcee's
+       vectorize=True), and split over n_processes processes (4, the fastest in a test on
+       MB23169; 1 = no extra processes).
     5. Write 06.FIT/joint_<n>star/chain.txt (one line per MCMC step after the
        burn-in, the positions, the flux of every star in every filter and the
        chi2) and best_fit.txt (the best values of step 3).
@@ -3058,27 +3139,30 @@ def joint_fit(directory, filters, n_stars, starts, box=2.0, chi2cut=45.0,
     print(f"joint best fit, {n_stars} star(s): positions {np.round(positions, 3)}, chi2 {chi2:.2f} "
           f"(per filter {np.round(chi2_of_filter, 2)}) from {data['use'].sum()} pixels")
 
-    # Every walker holds one list of values [x1, y1, ..., flux of every star in every filter]
-    n_filters = len(filters)
+    # 4. the MCMC. Every walker holds one list of values [x1, y1, ..., flux of every star in every filter]
     n_positions = 2 * n_stars
-
-    def log_probability(values):
-        walker_positions = values[:n_positions]
-        walker_fluxes = values[n_positions:].reshape(n_filters, n_stars)
-        if np.any(walker_fluxes < 0) or np.any(np.abs(walker_positions) > box):
-            return -np.inf
-        walker_chi2, _ = joint_chi2(data, walker_positions, walker_fluxes)
-        return -0.5 * (walker_chi2.sum() + joint_separation_chi2(walker_positions, separation_prior))
-
+    state = joint_mcmc_state(data, n_stars, separation_prior)
     best_values = np.concatenate([positions, fluxes.flatten()])
     spread = np.concatenate([np.full(n_positions, 0.01), 0.01 * np.maximum(fluxes.flatten(), 1.0)])
     walkers = best_values + spread * np.random.default_rng().standard_normal((n_walkers, len(best_values)))
     walkers[:, n_positions:] = np.abs(walkers[:, n_positions:])
-    for w in range(n_walkers):
-        while not np.isfinite(log_probability(walkers[w])):
-            walkers[w] = best_values + 0.5 * (walkers[w] - best_values)
-    sampler = emcee.EnsembleSampler(n_walkers, len(best_values), log_probability)
-    sampler.run_mcmc(walkers, n_steps, progress=False)
+    # a walker that starts at a place that is not allowed is moved halfway to the best values, until it is allowed
+    not_allowed = ~np.isfinite(joint_log_probability(walkers, state))
+    while np.any(not_allowed):
+        walkers[not_allowed] = best_values + 0.5 * (walkers[not_allowed] - best_values)
+        not_allowed = ~np.isfinite(joint_log_probability(walkers, state))
+
+    if n_processes > 1:
+        with Pool(n_processes, initializer=set_joint_worker_state, initargs=(state,)) as pool:
+            def log_probability(values):
+                parts = pool.map(joint_log_probability_in_worker, np.array_split(values, n_processes))
+                return np.concatenate(parts)
+            sampler = emcee.EnsembleSampler(n_walkers, len(best_values), log_probability, vectorize=True)
+            sampler.run_mcmc(walkers, n_steps, progress=False)
+    else:
+        sampler = emcee.EnsembleSampler(n_walkers, len(best_values), joint_log_probability,
+                                        kwargs={"state": state}, vectorize=True)
+        sampler.run_mcmc(walkers, n_steps, progress=False)
 
     # 5. write the results
     names = [f"{axis}{s}" for s in range(1, n_stars + 1) for axis in ("x", "y")]
