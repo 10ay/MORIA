@@ -3356,15 +3356,25 @@ def joint_fit_images(result, k, zoom=4.0, step=0.01):
     return (edges[0], edges[-1], edges[0], edges[-1]), sum_data / count, sum_residual / count, fitted
 
 
-def plot_joint_fit(result, zoom=4.0, n_chain=100):
+# the dark non-binary colour map of the joint-fit images (cmap="nonbinary" in plot_joint_fit)
+nonbinary_image_cmap = LinearSegmentedColormap.from_list(
+    "nonbinary_dark", ["#141414", "#3d1f5c", "#9c59d1", "#e9ce18", "#ffffff"])
+
+
+def plot_joint_fit(result, zoom=4.0, n_chain=100, cmap="magma"):
     """
     Plot a joint fit as the single-filter fits are plotted in
     03.fitting_psfs.ipynb.
     One figure per filter. Left: data minus the fitted sky, with the last n_chain
     MCMC steps of every star. Right: the residual. One colour scale [DN/s].
 
+    cmap is any matplotlib colour map (default "magma"); "nonbinary" is the dark
+    non-binary map (nonbinary_image_cmap).
+
     Used in: 03.fitting_psfs.ipynb.
     """
+    if cmap == "nonbinary":
+        cmap = nonbinary_image_cmap
     filters = result["data"]["filters"]
     n_stars = len(result["positions"]) // 2
     chain = result["chain"].tail(n_chain)
@@ -3375,14 +3385,14 @@ def plot_joint_fit(result, zoom=4.0, n_chain=100):
         vmin = np.nanmin(residual[fitted])
         fig, ax = plt.subplots(1, 2, figsize=(15, 8.5), constrained_layout=True)
         fig.suptitle(f"Joint {n_stars}-star fit of {', '.join(filters)}, shown in {filters[k]}")
-        ax[0].imshow(data_minus_sky, origin="lower", extent=extent, cmap="magma", vmin=vmin, vmax=vmax)
+        ax[0].imshow(data_minus_sky, origin="lower", extent=extent, cmap=cmap, vmin=vmin, vmax=vmax)
         for s in range(n_stars):
             ax[0].scatter(chain[f"x{s + 1}"], chain[f"y{s + 1}"], s=12, color=colors[s], label=f"Star {s + 1}")
         ax[0].legend(loc="lower right", markerscale=3)
         ax[0].set_title(f"{filters[k]} data minus sky")
         ax[0].set_xlabel("X (scaled pixels)")
         ax[0].set_ylabel("Y (scaled pixels)")
-        shown = ax[1].imshow(residual, origin="lower", extent=extent, cmap="magma", vmin=vmin, vmax=vmax)
+        shown = ax[1].imshow(residual, origin="lower", extent=extent, cmap=cmap, vmin=vmin, vmax=vmax)
         fig.colorbar(shown, ax=ax[1], extend="both").set_label("DN/s above the fitted sky")
         ax[1].set_title(f"{filters[k]} residual")
         ax[1].set_xticklabels([])
