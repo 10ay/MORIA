@@ -3369,16 +3369,17 @@ def plot_joint_fit(result, zoom=4.0, n_chain=100, cmap="magma"):
     MCMC steps of every star. Right: the residual. One colour scale [DN/s].
 
     cmap is any matplotlib colour map (default "magma"); "nonbinary" is the dark
-    non-binary map (nonbinary_image_cmap).
+    non-binary map (nonbinary_image_cmap), with the stars in cyan, red and hot pink.
 
     Used in: 03.fitting_psfs.ipynb.
     """
+    colors = ["cyan", "lime", "hotpink"]                 # the colours of stars 1, 2, 3
     if cmap == "nonbinary":
         cmap = nonbinary_image_cmap
+        colors = ["cyan", "red", "hotpink"]              # lime is hard to see on the yellow
     filters = result["data"]["filters"]
     n_stars = len(result["positions"]) // 2
     chain = result["chain"].tail(n_chain)
-    colors = ["cyan", "lime", "hotpink"]
     for k in range(len(filters)):
         extent, data_minus_sky, residual, fitted = joint_fit_images(result, k, zoom)
         vmax = PercentileInterval(90).get_limits(data_minus_sky[np.isfinite(data_minus_sky)])[1]
