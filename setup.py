@@ -6,22 +6,28 @@ from setuptools.command.build_py import build_py as _build_py
 
 
 class build_py(_build_py):
-    """Custom build step: run the Fortran Makefile before packaging."""
+    """
+    Compile rst1pass.e (Jay Anderson's star finder for Roman) when MORIA is
+    installed with  pip install -e .
+    rst1pass needs Jay's ASDF reader in fortran_compile/rst1pass/02.ASDF_TOOLS/
+    (the same command as fortran_compile/rst1pass/go_gfortran).
+    The other Fortran programs of the Roman pipeline are in scripts/ of
+    LFA_TEMPLATE_noData and are compiled when their step runs.
+    """
 
     def run(self):
-        # Path to src/moria/fortran_compile
         here = Path(__file__).parent
-        fc_dir = here / "src" / "moria" / "fortran_compile"
-
-        # Run the Makefile to build .xOg executables
-        # Adjust F77/flags inside Makefile.txt as needed; we don't touch Fortran.
+        fortran_folder = here / "src" / "moria" / "fortran_compile"
+        asdf_tools = "rst1pass/02.ASDF_TOOLS"
         subprocess.run(
-            ["make", "-f", "Makefile.txt"],
-            cwd=fc_dir,
+            ["gfortran", "rst1pass.F", "-o", "rst1pass.e",
+             f"{asdf_tools}/asdf_uncompress_lz4_f90.f90",
+             f"{asdf_tools}/asdf_uncompress_lz4_c.c",
+             f"{asdf_tools}/readasdf_r4.f"],
+            cwd=fortran_folder,
             check=True,
         )
-
-        # Then run the normal build
+        # then the normal build
         super().run()
 
 

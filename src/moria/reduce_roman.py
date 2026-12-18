@@ -106,7 +106,8 @@ def copy_rst1pass(xym_folder):
     """
     if not rst1pass_path.exists():
         raise FileNotFoundError(
-            f"{rst1pass_path} does not exist. Compile it in src/fortran_compile.")
+            f"{rst1pass_path} does not exist. Run  pip install -e .  in the MORIA folder, "
+            f"which compiles it (gfortran has to be installed).")
     shutil.copy2(rst1pass_path, xym_folder / "rst1pass.e")
 
 

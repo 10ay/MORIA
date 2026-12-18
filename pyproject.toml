@@ -39,7 +39,8 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-"moria" = ["fortran_compile/*"]
+"moria" = ["fortran_compile/rst1pass.F", "fortran_compile/rst1pass.e",
+            "fortran_compile/rst1pass/02.ASDF_TOOLS/*"]
 
 [project.scripts]
 moria = "moria.cli:main"
