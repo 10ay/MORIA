@@ -32,7 +32,7 @@ import urllib.error
 import urllib.request
 import warnings
 from concurrent.futures import ThreadPoolExecutor
-from multiprocessing import Pool
+from multiprocessing import Pool, current_process
 from pathlib import Path
 
 import asdf
@@ -3079,18 +3079,16 @@ def joint_log_probability(values, state):
     return np.where(allowed, -0.5 * chi2, -np.inf)
 
 
-# the state of the joint fit in every worker process (set once, by joint_fit)
-joint_worker_state = None
-
-
 def set_joint_worker_state(state):
     """
-    Keep the state of the joint fit in a worker process.
+    Keep the state of the joint fit in a worker process, once, when the process starts.
+    It is kept on the process itself (not in a global of this module), so that it is
+    found however the process was started (fork on Linux, spawn on macOS) and also
+    after %autoreload has loaded this module again.
 
     Used in: joint_fit (when n_processes > 1).
     """
-    global joint_worker_state
-    joint_worker_state = state
+    current_process().joint_state = state
 
 
 def joint_log_probability_in_worker(values):
@@ -3099,7 +3097,7 @@ def joint_log_probability_in_worker(values):
 
     Used in: joint_fit (when n_processes > 1).
     """
-    return joint_log_probability(values, joint_worker_state)
+    return joint_log_probability(values, current_process().joint_state)
 
 
 def joint_fit(directory, filters, n_stars, starts, box=2.0, chi2cut=45.0,
