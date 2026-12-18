@@ -2349,13 +2349,42 @@ def mcmc_burn_in(folder, burn=50000):
     return (n_runs - 1) * (nmcmc + 1) + burn
 
 
-def plot_corners(directory, filter_name, fit_folder, burn=None, exclude=None):
+def fit_best_values(folder):
+    """
+    The best fit of a uvp2tri_roman fit, from uvp2tri_scon_fsky_<F>.05.final_fit
+    (X1MIN ... F2MIN, A1_min), with the names of the columns of expanded_mcmc.txt.
+    An empty dictionary if the file is not there.
+
+    Used in: plot_corners.
+    """
+    final_fit = sorted(Path(folder).glob("uvp2tri_scon_fsky_*.05.final_fit"))
+    if len(final_fit) == 0:
+        return {}
+    best = {}
+    for line in final_fit[0].read_text(errors="replace").splitlines():
+        words = line.replace("#", " ").replace("=", " ").split()
+        if len(words) == 2 and words[0] in ("X1MIN", "Y1MIN", "X2MIN", "Y2MIN", "X3MIN", "Y3MIN",
+                                            "F1MIN", "F2MIN", "A1_min"):
+            best[words[0]] = float(words[1])
+    names = {"X1MIN": "x1", "Y1MIN": "y1", "X2MIN": "x2", "Y2MIN": "y2", "X3MIN": "x3", "Y3MIN": "y3",
+             "F1MIN": "f1", "F2MIN": "f2", "A1_min": "A0"}
+    values = {names[key]: value for key, value in best.items()}
+    if {"f1", "f2", "A0"} <= set(values):
+        values["flux1"] = values["f1"] * values["A0"]
+        values["flux2"] = values["f2"] * values["A0"]
+        values["flux3"] = (1 - values["f1"] - values["f2"]) * values["A0"]
+    return values
+
+
+def plot_corners(directory, filter_name, fit_folder, burn=None, exclude=None, style="default"):
     """
     expanded_mcmc_corner.pdf/.png, made by scripts/06.FIT/plot_corners.py.
         burn      the steps left out (None uses mcmc_burn_in)
         exclude   the columns to leave out. By default flux1 in a 1-star fit
                   (it is the same as A0). Columns that do not change and chi2
                   are always left out by plot_corners.py.
+        style     "default" (corner) or "nonbinary" (dark gray, purple, yellow, white)
+    The best fit of the fit (fit_best_values) is drawn as green lines.
     Returns the path of the .png (None if the plot was not made).
 
     Used in: 03.fitting_psfs.ipynb, run_fit.
@@ -2370,9 +2399,12 @@ def plot_corners(directory, filter_name, fit_folder, burn=None, exclude=None):
         burn = mcmc_burn_in(folder)
 
     corners_script = Path(directory).resolve() / "scripts" / "06.FIT" / "plot_corners.py"
-    command = f"'{sys.executable}' '{corners_script}' expanded_mcmc.txt --burn {burn}"
+    command = f"'{sys.executable}' '{corners_script}' expanded_mcmc.txt --burn {burn} --style {style}"
     if len(exclude) > 0:
         command += " --exclude " + " ".join(exclude)
+    best = fit_best_values(folder)
+    if len(best) > 0:
+        command += " --best " + " ".join(f"{name}={value}" for name, value in best.items())
     run_script(folder, command, "plot_corners.log")
     png = folder / "expanded_mcmc_corner.png"
     return png if png.exists() else None
@@ -3168,7 +3200,7 @@ def vega_magnitudes(result, star_a=1, star_b=2):
     return posterior_summary(posterior[vega_names])
 
 
-def plot_joint_corners(result, file_name="chain.txt"):
+def plot_joint_corners(result, file_name="chain.txt", style="default"):
     """
     Corner plot of a joint fit, made by scripts/06.FIT/plot_corners.py, the same
     script as the corner plots of the single-filter fits.
@@ -3176,6 +3208,8 @@ def plot_joint_corners(result, file_name="chain.txt"):
         chain.txt                     the fitted values (positions and fluxes)
         posterior_star<a>_star<b>.txt the separation and magnitudes (joint_posterior)
     The chain is already without the burn-in.
+    style is "default" (corner) or "nonbinary" (dark gray, purple, yellow, white).
+    For chain.txt the best fit of joint_fit is drawn as green lines.
 
     Used in: 03.fitting_psfs.ipynb, Step 12.
     """
@@ -3184,7 +3218,18 @@ def plot_joint_corners(result, file_name="chain.txt"):
         print(f"{folder.name}: no {file_name}")
         return None
     corners_script = Path(result["directory"]).resolve() / "scripts" / "06.FIT" / "plot_corners.py"
-    run_script(folder, f"'{sys.executable}' '{corners_script}' {file_name}", "plot_corners.log")
+    command = f"'{sys.executable}' '{corners_script}' {file_name} --style {style}"
+    if file_name == "chain.txt":
+        n_stars = len(result["positions"]) // 2
+        best = {}
+        for s in range(n_stars):
+            best[f"x{s + 1}"] = result["positions"][2 * s]
+            best[f"y{s + 1}"] = result["positions"][2 * s + 1]
+        for k, filter_name in enumerate(result["data"]["filters"]):
+            for s in range(n_stars):
+                best[f"flux{s + 1}_{filter_name}"] = result["fluxes"][k][s]
+        command += " --best " + " ".join(f"{name}={value}" for name, value in best.items())
+    run_script(folder, command, "plot_corners.log")
     png = folder / (Path(file_name).stem + "_corner.png")
     return png if png.exists() else None
 
@@ -3247,8 +3292,7 @@ def plot_joint_fit(result, zoom=4.0, n_chain=100):
         vmax = PercentileInterval(90).get_limits(data_minus_sky[np.isfinite(data_minus_sky)])[1]
         vmin = np.nanmin(residual[fitted])
         fig, ax = plt.subplots(1, 2, figsize=(15, 8.5), constrained_layout=True)
-        fig.suptitle(f"Joint {n_stars}-star fit of {', '.join(filters)}, shown in {filters[k]}\n"
-                     f"positions shared by all filters, fluxes of {filters[k]}")
+        fig.suptitle(f"Joint {n_stars}-star fit of {', '.join(filters)}, shown in {filters[k]}")
         ax[0].imshow(data_minus_sky, origin="lower", extent=extent, cmap="magma", vmin=vmin, vmax=vmax)
         for s in range(n_stars):
             ax[0].scatter(chain[f"x{s + 1}"], chain[f"y{s + 1}"], s=12, color=colors[s], label=f"Star {s + 1}")

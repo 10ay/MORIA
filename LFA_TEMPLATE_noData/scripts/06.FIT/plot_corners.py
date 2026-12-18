@@ -11,6 +11,7 @@ Examples
     python plot_corners.py mcmc_chain.dat
     python plot_corners.py mcmc_chain.dat --burn 0.2 --mark-max prob
     python plot_corners.py mcmc_chain.dat --columns A3em4 n p
+    python plot_corners.py chain.txt --style nonbinary --best x1=-0.22 y1=-0.56
 """
 import argparse
 import os
@@ -24,6 +25,15 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import smplotlib #S. Terry preferred plotting style
+from matplotlib.colors import LinearSegmentedColormap
+
+# the green line: the best fit (--best)
+BEST_COLOR = "#2ca02c"
+# --style nonbinary: dark gray, purple, yellow, white (non-binary flag colours),
+# with yellow contours and purple histograms
+NONBINARY_CMAP = LinearSegmentedColormap.from_list("nonbinary", ["#2c2c2c", "#9c59d1", "#e9ce18", "#ffffff"])
+NONBINARY_FILL = "#9c59d1"
+NONBINARY_CONTOUR = "#e9ce18"
 
 # Column names treated as likelihood-type values and skipped by default.
 LIKELIHOOD_NAMES = re.compile(
@@ -103,6 +113,65 @@ def auto_columns(names, data):
     return keep, skipped
 
 
+def sigma_levels(h, fractions=(0.393, 0.865)):
+    """The densities of a 2D histogram that enclose 1 and 2 sigma of a 2D Gaussian."""
+    flat = np.sort(h.ravel())[::-1]
+    enclosed = np.cumsum(flat) / flat.sum()
+    return sorted(set(flat[np.searchsorted(enclosed, f)] for f in fractions))
+
+
+def nonbinary_corner(samples, labels, bins, truths):
+    """
+    A corner plot in the non-binary colours: filled histograms on the diagonal,
+    the density of the points in the other panels (dark gray, purple, yellow,
+    white) with contours at 1 and 2 sigma, and the best fit (truths) in green.
+    The title of each column is its median with the 16% and 84% values.
+    """
+    n = samples.shape[1]
+    fig, axes = plt.subplots(n, n, figsize=(3.2 * n, 3.2 * n))
+    ranges = [np.percentile(samples[:, i], [0.5, 99.5]) for i in range(n)]
+    for i in range(n):
+        for j in range(n):
+            ax = axes[i, j] if n > 1 else axes
+            if j > i:
+                ax.axis("off")
+                continue
+            if i == j:
+                ax.hist(samples[:, i], bins=bins, range=ranges[i], color=NONBINARY_FILL,
+                        edgecolor="black", histtype="stepfilled", lw=1.2)
+                ax.set_yticks([])
+                low, median, high = np.percentile(samples[:, i], [16, 50, 84])
+                ax.set_title(f"{labels[i]} = ${median:.3g}^{{+{high - median:.2g}}}_{{-{median - low:.2g}}}$",
+                             fontsize=16)
+                if truths is not None and truths[i] is not None:
+                    ax.axvline(truths[i], color=BEST_COLOR, lw=2)
+            else:
+                h, xe, ye = np.histogram2d(samples[:, j], samples[:, i], bins=bins, range=[ranges[j], ranges[i]])
+                h = h / h.max()
+                ax.imshow(h.T, origin="lower", extent=[xe[0], xe[-1], ye[0], ye[-1]], aspect="auto",
+                          cmap=NONBINARY_CMAP, vmin=0, vmax=1)
+                ax.contour((xe[:-1] + xe[1:]) / 2, (ye[:-1] + ye[1:]) / 2, h.T, levels=sigma_levels(h),
+                           colors=NONBINARY_CONTOUR, linewidths=1.3)
+                if truths is not None and truths[j] is not None:
+                    ax.axvline(truths[j], color=BEST_COLOR, lw=1.6)
+                if truths is not None and truths[i] is not None:
+                    ax.axhline(truths[i], color=BEST_COLOR, lw=1.6)
+                if truths is not None and truths[i] is not None and truths[j] is not None:
+                    ax.plot(truths[j], truths[i], "s", color=BEST_COLOR, ms=5)
+            ax.grid(True, ls="--", lw=0.4, alpha=0.5)
+            ax.tick_params(labelsize=12)
+            if i < n - 1:
+                ax.set_xticklabels([])
+            else:
+                ax.set_xlabel(labels[j], fontsize=18)
+            if j > 0:
+                ax.set_yticklabels([])
+            elif i > 0:
+                ax.set_ylabel(labels[i], fontsize=18)
+    fig.subplots_adjust(wspace=0.05, hspace=0.05)
+    return fig
+
+
 def main():
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -119,6 +188,10 @@ def main():
     p.add_argument("--mark-max", metavar="COL",
                    help="mark the row with the maximum value of COL (e.g. prob)")
     p.add_argument("--bins", type=int, default=40, help="histogram bins (default 40)")
+    p.add_argument("--style", choices=["default", "nonbinary"], default="default",
+                   help="default (corner) or nonbinary (dark gray, purple, yellow, white)")
+    p.add_argument("--best", nargs="+", default=[], metavar="NAME=VALUE",
+                   help="the best fit, drawn as green lines, like x1=-0.22 y1=-0.56")
     p.add_argument("--dpi", type=int, default=150, help="PNG resolution (default 150)")
     args = p.parse_args()
 
@@ -147,11 +220,23 @@ def main():
     print(f"Plotting: {', '.join(names[c] for c in cols)}")
 
     truths = None
-    if args.mark_max:
+    if args.best:
+        best = dict(item.split("=") for item in args.best)
+        truths = [float(best[names[c]]) if names[c] in best else None for c in cols]
+    elif args.mark_max:
         best = data[np.argmax(data[:, resolve([args.mark_max], names)[0]])]
         truths = best[cols]
         print("Max-" + args.mark_max + " row: "
               + ", ".join(f"{names[c]}={best[c]:.6g}" for c in cols))
+
+    if args.style == "nonbinary":
+        fig = nonbinary_corner(data[:, cols], labels, args.bins, truths)
+        output = os.path.splitext(args.datafile)[0] + "_corner.png"
+        fig.savefig(output, dpi=args.dpi, bbox_inches="tight")
+        fig.savefig(os.path.splitext(args.datafile)[0] + "_corner.pdf", bbox_inches="tight")
+        plt.close(fig)
+        print(f"Saved {output}")
+        return
 
     # Thicker lines to go with the large fonts.
     style = {"lines.linewidth": 2.0, "patch.linewidth": 2.0, "axes.linewidth": 1.5,
@@ -170,7 +255,7 @@ def main():
             labelpad=0.05,
             max_n_ticks=4,
             truths=truths,
-            truth_color="tab:red",
+            truth_color=BEST_COLOR if args.best else "tab:red",
             smooth=1.0,
             plot_datapoints=False,
             fill_contours=True,
